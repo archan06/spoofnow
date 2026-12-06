@@ -48,7 +48,7 @@ export function SegmentedControl<T extends string = string>({ options, value, on
     <div
       role="radiogroup"
       aria-label={label}
-      className={cn("inline-flex items-center gap-0.5 rounded-md border border-contour bg-deep p-0.5", fullWidth && "flex w-full", className)}
+      className={cn("inline-flex items-center gap-0.5 rounded-sm border border-contour bg-deep p-0.5", fullWidth && "flex w-full", className)}
     >
       {options.map((option, index) => {
         const selected = option.value === value
@@ -65,7 +65,7 @@ export function SegmentedControl<T extends string = string>({ options, value, on
             onClick={() => onValueChange(option.value)}
             onKeyDown={(event) => move(event, index)}
             className={cn(
-              "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[5px] px-3 text-label transition-colors",
+              "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[2px] px-2.5 text-label uppercase tracking-wider transition-colors",
               "disabled:pointer-events-none disabled:opacity-40",
               option.iconOnly && "w-8 px-0",
               fullWidth && "flex-1",

@@ -1,13 +1,14 @@
 import type { Map as MlMap, StyleSpecification } from "maplibre-gl"
 
-// The base map is drawn in chart colours: water is the deep sounding, land the shoal, roads are contours.
-// Vector tiles: OpenFreeMap (OpenMapTiles schema, no key). Magenta never appears here; it is for simulated things.
+// The base map is drawn in terminal colours. With a Mapbox token the app uses Mapbox's own style, recoloured by
+// recolorMapbox(); without one it falls back to OpenFreeMap tiles (OpenMapTiles schema, no key) via buildStyle().
+// The phosphor accent never appears in the base map; it is for simulated things.
 
 export interface Palette { water: string; land: string; park: string; building: string; road: string; roadMajor: string; casing: string; label: string; labelHalo: string; boundary: string }
 
 export const palettes: Record<"dark" | "light", Palette> = {
-  dark: { water: "#0B1519", land: "#15252B", park: "#18302F", building: "#1C2F36", road: "#2B4148", roadMajor: "#3A535B", casing: "#0E1A1F", label: "#93A7A9", labelHalo: "#0E1A1F", boundary: "#4A6168" },
-  light: { water: "#C9D8DA", land: "#F7F8F5", park: "#E4ECDF", building: "#E9ECE7", road: "#FFFFFF", roadMajor: "#FFFFFF", casing: "#C5D0CF", label: "#4D6166", labelHalo: "#F7F8F5", boundary: "#9AAAAC" },
+  dark: { water: "#020405", land: "#070D10", park: "#08140F", building: "#0C1A14", road: "#123024", roadMajor: "#1D5038", casing: "#05080A", label: "#5E9C7C", labelHalo: "#05080A", boundary: "#1F5A3E" },
+  light: { water: "#C9DED2", land: "#EEF5F0", park: "#DCEBDF", building: "#E2ECE5", road: "#FFFFFF", roadMajor: "#FFFFFF", casing: "#B5CCBE", label: "#3F6B53", labelHalo: "#EEF5F0", boundary: "#8FB5A0" },
 }
 
 const roadWidth = (base: number) => ["interpolate", ["exponential", 1.5], ["zoom"], 6, base * 0.3, 12, base, 18, base * 8] as any
@@ -43,5 +44,26 @@ export function applyPalette(map: MlMap, p: Palette) {
   for (const layer of buildStyle(p).layers) {
     if (!map.getLayer(layer.id) || !("paint" in layer) || !layer.paint) continue
     for (const [k, v] of Object.entries(layer.paint)) map.setPaintProperty(layer.id, k as any, v)
+  }
+}
+
+/** Recolour any Mapbox style (dark-v11 / light-v11) to the palette, layer by layer. Our own layers start with "sn-". */
+export function recolorMapbox(map: MlMap, p: Palette) {
+  const set = (id: string, k: string, v: unknown) => { try { map.setPaintProperty(id, k as any, v) } catch { /* not every layer has every property */ } }
+  for (const l of map.getStyle().layers ?? []) {
+    const id = l.id
+    if (id.startsWith("sn-")) continue
+    if (l.type === "background") set(id, "background-color", p.land)
+    else if (l.type === "fill")
+      set(id, "fill-color", /water/.test(id) ? p.water : /park|landuse|landcover|national|pitch|golf/.test(id) ? p.park : /building/.test(id) ? p.building : p.land)
+    else if (l.type === "fill-extrusion") set(id, "fill-extrusion-color", p.building)
+    else if (l.type === "line")
+      set(id, "line-color", /water|river|stream|canal/.test(id) ? p.water : /admin|boundary/.test(id) ? p.boundary
+        : /case|casing/.test(id) ? p.casing : /motorway|trunk|primary/.test(id) ? p.roadMajor : p.road)
+    else if (l.type === "symbol") {
+      set(id, "text-color", p.label)
+      set(id, "text-halo-color", p.labelHalo)
+      set(id, "icon-opacity", 0.5)
+    }
   }
 }

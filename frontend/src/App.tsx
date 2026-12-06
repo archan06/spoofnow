@@ -192,14 +192,14 @@ export default function App() {
   ], [])
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-deep">
+    <div className="scanlines relative h-full w-full overflow-hidden bg-deep">
 
       <div className="pointer-events-none absolute inset-3 z-10 flex w-[min(360px,calc(100%-24px))] flex-col gap-3 max-[760px]:w-auto">
         <div className="pointer-events-auto">
           <SearchBar ref={search} placeholder={tab === "route" ? copy.search.placeholderRoute : copy.search.placeholder} onChoose={choose} />
         </div>
 
-        <aside aria-label={copy.app.name} className="pointer-events-auto flex min-h-0 flex-col overflow-hidden rounded-lg border border-contour bg-shoal max-[760px]:mt-auto max-[760px]:mb-6 max-[760px]:max-h-[55%]">
+        <aside aria-label={copy.app.name} className="hud pointer-events-auto flex min-h-0 flex-col rounded-sm border border-contour bg-shoal/95 backdrop-blur-sm max-[760px]:mt-auto max-[760px]:mb-6 max-[760px]:max-h-[55%]">
           {showSettings ? (
             <div className="min-h-0 flex-1 overflow-y-auto p-4">
               <SettingsPanel

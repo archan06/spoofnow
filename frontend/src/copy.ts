@@ -6,7 +6,7 @@ export const copy = {
 
   search: {
     label: "Search places",
-    placeholder: "Search places or paste coordinates",
+    placeholder: "Search or paste coordinates",
     placeholderRoute: "Search to add a stop",
     searching: "Searching…",
     noResults: "No places match. Try a city, an address, or coordinates like 48.8584, 2.2945.",

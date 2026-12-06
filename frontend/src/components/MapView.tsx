@@ -2,17 +2,27 @@ import { useEffect, useRef } from "react"
 import * as maplibregl from "maplibre-gl"
 import "maplibre-gl/dist/maplibre-gl.css"
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url"
+import mapboxgl from "mapbox-gl"
+import "mapbox-gl/dist/mapbox-gl.css"
 import type { Feature } from "geojson"
 import type { LngLat, Spot } from "@/api"
-import { applyPalette, buildStyle, palettes } from "@/mapStyle"
+import { applyPalette, buildStyle, palettes, recolorMapbox } from "@/mapStyle"
 import { copy } from "@/copy"
 
 // Vite emits the worker as an asset only when it is imported explicitly
 maplibregl.setWorkerUrl(workerUrl)
 
-const PIN = "M0,96 C-10,76 -40,46 -40,0 A40,40 0 1 1 40,0 C40,46 10,76 0,96 Z"
-const pinSvg = (fill: string, stroke: string, hole: string) =>
-  `<svg viewBox="-44 -44 88 144" aria-hidden="true"><path d="${PIN}" fill="${fill}" stroke="${stroke}" stroke-width="7"/><circle r="15" fill="${hole}"/></svg>`
+// Mapbox when a token is set at build time (frontend/.env.local: VITE_MAPBOX_TOKEN=pk...), else MapLibre + OpenFreeMap.
+// The two share the API this file uses, so one code path drives either.
+const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
+if (MAPBOX_TOKEN) mapboxgl.accessToken = MAPBOX_TOKEN
+const gl = (MAPBOX_TOKEN ? mapboxgl : maplibregl) as unknown as typeof maplibregl
+
+/** Targeting reticle: four corner brackets round a dot. Solid = simulated, dashed = picked but not sent. */
+const reticle = (color: string, dashed = false) =>
+  `<svg viewBox="-22 -22 44 44" aria-hidden="true"><g fill="none" stroke="${color}" stroke-width="2"${dashed ? ' stroke-dasharray="3 2"' : ""}>` +
+  `<path d="M-15 -7V-15H-7M7 -15H15V-7M15 7V15H7M-7 15H-15V7"/><circle r="8" stroke-width="1" opacity=".6"/></g>` +
+  `<circle r="3" fill="${color}"/></svg>`
 
 export interface Arrival { from: LngLat | null; to: LngLat; key: number }
 
@@ -57,35 +67,37 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
 
   // create the map once
   useEffect(() => {
-    const map = new maplibregl.Map({
+    const map = new gl.Map({
       container: box.current!,
-      style: buildStyle(palettes[theme]),
+      style: MAPBOX_TOKEN ? ("mapbox://styles/mapbox/dark-v11" as any) : buildStyle(palettes[theme]),
       center: [-73.9855, 40.758],
       zoom: 12,
-      attributionControl: { compact: true, customAttribution: "© OpenMapTiles © OpenStreetMap contributors" },
+      attributionControl: false,
     })
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right")
+    map.addControl(new gl.AttributionControl({ compact: true, customAttribution: MAPBOX_TOKEN ? undefined : "© OpenMapTiles © OpenStreetMap contributors" }), "bottom-right")
+    map.addControl(new gl.NavigationControl({ showCompass: false }), "bottom-right")
     map.getCanvas().setAttribute("aria-label", copy.map.label)
     map.on("click", (e) => pick.current([e.lngLat.lng, e.lngLat.lat]))
     ready.current = new Promise((resolve) =>
       map.on("load", () => {
+        if (MAPBOX_TOKEN) recolorMapbox(map, palettes[theme])
         map.addSource("route", { type: "geojson", data: EMPTY })
         map.addSource("arc", { type: "geojson", data: EMPTY })
-        map.addLayer({ id: "route-line", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#93A7A9", "line-width": 3, "line-dasharray": [1.5, 1.5] } })
-        map.addLayer({ id: "arc-line", type: "line", source: "arc", layout: { "line-cap": "round" }, paint: { "line-color": "#E0479E", "line-width": 2.5, "line-dasharray": [0.2, 2.4] } })
+        map.addLayer({ id: "sn-route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#5E9C7C", "line-width": 2.5, "line-dasharray": [2, 1.5] } })
+        map.addLayer({ id: "sn-arc", type: "line", source: "arc", layout: { "line-cap": "round" }, paint: { "line-color": "#3DFF8F", "line-width": 2, "line-dasharray": [0.6, 2] } })
         resolve()
       }),
     )
-    // simulated (magenta) pin with its three ripple rings
+    // simulated reticle with its three ripple rings
     const el = document.createElement("div")
     el.className = "sn-pin"
-    el.innerHTML = pinSvg("var(--overprint)", "var(--overprint)", "var(--deep)") + '<span class="sn-ring"></span><span class="sn-ring"></span><span class="sn-ring"></span>'
-    simMarker.current = new maplibregl.Marker({ element: el, anchor: "bottom" })
-    // selected (hollow ink) pin: picked but not sent to the phone yet
+    el.innerHTML = reticle("var(--overprint)") + '<span class="sn-ring"></span><span class="sn-ring"></span><span class="sn-ring"></span>'
+    simMarker.current = new gl.Marker({ element: el, anchor: "center" })
+    // picked but not sent to the phone yet
     const sel = document.createElement("div")
     sel.className = "sn-pin"
-    sel.innerHTML = pinSvg("transparent", "var(--ink)", "var(--ink)")
-    selMarker.current = new maplibregl.Marker({ element: sel, anchor: "bottom" })
+    sel.innerHTML = reticle("var(--ink)", true)
+    selMarker.current = new gl.Marker({ element: sel, anchor: "center" })
     mapRef.current = map
     const resize = new ResizeObserver(() => map.resize())
     resize.observe(box.current!)
@@ -97,9 +109,10 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
     const map = mapRef.current
     ready.current?.then(() => {
       if (!map) return
-      applyPalette(map, palettes[theme])
-      map.setPaintProperty("route-line", "line-color", routePlaying ? getComputedStyle(document.documentElement).getPropertyValue("--overprint").trim() : palettes[theme].label)
-      map.setPaintProperty("arc-line", "line-color", getComputedStyle(document.documentElement).getPropertyValue("--overprint").trim())
+      if (MAPBOX_TOKEN) recolorMapbox(map, palettes[theme])
+      else applyPalette(map, palettes[theme])
+      map.setPaintProperty("sn-route", "line-color", routePlaying ? getComputedStyle(document.documentElement).getPropertyValue("--overprint").trim() : palettes[theme].label)
+      map.setPaintProperty("sn-arc", "line-color", getComputedStyle(document.documentElement).getPropertyValue("--overprint").trim())
     })
   }, [theme, routePlaying])
 
@@ -113,7 +126,10 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
   useEffect(() => {
     const m = simMarker.current, map = mapRef.current
     if (!m || !map) return
-    if (simulated) m.setLngLat(ll(simulated)).addTo(map)
+    if (simulated) {
+      m.setLngLat(ll(simulated))
+      if (!m.getElement().isConnected) m.addTo(map)  // re-adding restarts the CSS animations on every update
+    }
     else {
       m.remove()
       ready.current?.then(() => (map.getSource("arc") as maplibregl.GeoJSONSource | undefined)?.setData(EMPTY))
@@ -147,7 +163,7 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
       const el = document.createElement("div")
       el.className = "sn-stop"
       el.textContent = String.fromCharCode(65 + (i % 26))
-      return new maplibregl.Marker({ element: el }).setLngLat(ll(s)).addTo(map)
+      return new gl.Marker({ element: el }).setLngLat(ll(s)).addTo(map)
     })
   }, [stops])
 
@@ -161,7 +177,10 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
       const src = map.getSource("arc") as maplibregl.GeoJSONSource
       const pts = arrival.from ? arcPoints(arrival.from, arrival.to) : []
       const pinEl = simMarker.current!.getElement()
-      const drop = () => { pinEl.classList.remove("drop"); void pinEl.offsetWidth; pinEl.classList.add("drop") }
+      const drop = () => {
+        pinEl.classList.remove("drop"); void pinEl.offsetWidth; pinEl.classList.add("drop")
+        timers.push(window.setTimeout(() => pinEl.classList.remove("drop"), 1100))  // lock-on plays once
+      }
       const zoom = Math.max(map.getZoom(), 13)
       if (reduced()) {
         map.jumpTo({ center: arrival.to, zoom })
@@ -185,6 +204,7 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
   return (
     <div className="absolute inset-0">
       <div ref={box} className="h-full w-full" />
+      <div className="hud-grid" aria-hidden />
     </div>
   )
 }

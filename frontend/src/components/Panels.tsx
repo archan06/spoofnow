@@ -63,7 +63,7 @@ export function LocationPanel(p: {
           <p className="text-small text-ink-muted">{isLive ? copy.location.current : copy.location.selected}</p>
           {shown.name && <h2 className="mt-1 font-heading text-title font-semibold text-ink">{placeTitle(shown)}</h2>}
           {placeSub(shown) && <p className="truncate text-label text-ink-muted">{placeSub(shown)}</p>}
-          <p className={cn("mt-3 font-heading text-display font-semibold tabular", isLive ? "text-overprint" : "text-ink")}>
+          <p className={cn("mt-3 font-heading text-display font-bold tabular", isLive ? "glow text-overprint" : "text-ink")}>
             {shown.lat.toFixed(5)}, {shown.lon.toFixed(5)}
           </p>
           <div className="mt-3 flex gap-2">
@@ -80,7 +80,7 @@ export function LocationPanel(p: {
 
       <div className="flex flex-col gap-2">
         {p.selected && (
-          <Button size="lg" className="h-11 justify-between px-4 text-body font-semibold" disabled={p.busy} onClick={p.onChange}>
+          <Button size="lg" className="glow-box h-11 justify-between px-4 text-body font-bold" disabled={p.busy} onClick={p.onChange}>
             {p.busy ? copy.location.working : copy.location.change}
             <kbd className="text-small font-medium opacity-80">{copy.shortcuts.change}</kbd>
           </Button>
@@ -206,8 +206,8 @@ export function RoutePanel(p: {
           <p className="text-label text-ink tabular">
             {copy.route.progress(fmtDist(total * frac, p.units), fmtDist(total, p.units), fmtTime(Math.max(0, r.total - r.index)))}
           </p>
-          <div className="h-1.5 overflow-hidden rounded-full bg-contour" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(frac * 100)}>
-            <div className="h-full bg-overprint transition-[width] duration-1000 ease-linear motion-reduce:transition-none" style={{ width: `${frac * 100}%` }} />
+          <div className="h-1.5 overflow-hidden bg-contour" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(frac * 100)}>
+            <div className="glow-box h-full bg-overprint transition-[width] duration-1000 ease-linear motion-reduce:transition-none" style={{ width: `${frac * 100}%` }} />
           </div>
           <div className="mt-1 flex gap-2">
             {r.state === "playing" ? (
@@ -220,7 +220,7 @@ export function RoutePanel(p: {
         </div>
       ) : (
         <div className="flex flex-col gap-2">
-          <Button size="lg" className="h-11 justify-between px-4 text-body font-semibold" disabled={!p.plan || p.planning} onClick={p.onStart}>
+          <Button size="lg" className="glow-box h-11 justify-between px-4 text-body font-bold" disabled={!p.plan || p.planning} onClick={p.onStart}>
             {copy.route.start}
             <kbd className="text-small font-medium opacity-80">{copy.shortcuts.change}</kbd>
           </Button>
@@ -318,7 +318,7 @@ export function DeviceStatus({ live, online, onConnect, onSettings }: { live: Li
   return (
     <div className="border-t border-contour px-4 py-3">
       <div className="flex items-start gap-3">
-        <span className={cn("mt-1.5 size-2.5 shrink-0 rounded-full", dot)} aria-hidden />
+        <span className={cn("mt-1.5 size-2.5 shrink-0", dot)} aria-hidden />
         <div className="min-w-0 flex-1" role="status" aria-live="polite">
           <p className="truncate text-label font-semibold text-ink">{d ? d.name : copy.device.disconnected}</p>
           <p className="text-small text-ink-muted">

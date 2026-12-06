@@ -62,7 +62,17 @@ Saved places, history, schedules and settings stay on your Mac in `~/Library/App
 
 - search text, to [Nominatim](https://nominatim.org) (OpenStreetMap's search, at most one request per second);
 - route stops, to the [FOSSGIS OSRM servers](https://routing.openstreetmap.de);
-- map tile requests, to [OpenFreeMap](https://openfreemap.org).
+- map tile requests, to [Mapbox](https://www.mapbox.com) if you added a token, otherwise to [OpenFreeMap](https://openfreemap.org).
+
+## Mapbox map (optional)
+
+SpoofNow draws the map with Mapbox when it has a Mapbox token, and with free OpenFreeMap tiles when it doesn't.
+
+1. Create a free account at [mapbox.com](https://account.mapbox.com) and copy your **default public token** (it starts with `pk.`).
+2. Copy `frontend/.env.example` to `frontend/.env.local` and paste the token after `VITE_MAPBOX_TOKEN=`.
+3. Rebuild: `./packaging/build_app.sh`.
+
+The token is built into the app, and `.env.local` is never committed. Mapbox's free tier covers 50,000 map loads a month; each app launch is one.
 
 ## Build from source
 

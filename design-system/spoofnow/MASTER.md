@@ -1,5 +1,15 @@
 # SpoofNow design system (MASTER)
 
+> **Revision 2 (2026-12-05, Alex asked for "hacker vibes" + Mapbox).** The chart identity below is superseded by a
+> terminal/HUD look: JetBrains Mono everywhere; dark = phosphor green `#3DFF8F` on `#05080A` (panels `#0A1216`,
+> hairlines `#16352A`, text `#C6F6D9` / muted `#5E9C7C`), cyan `#5CE1FF` for link status, amber/red for warn/error;
+> light = green-on-paper printout (`#00894A` on `#E6EFE9`). Same rule as before: the accent means *simulated* only.
+> Additions: scanline overlay, 72 px HUD grid over the map, corner ticks on panels, uppercase tracked tabs, `›` prompt in
+> search, glow on live coordinates and the primary button. The pin is a targeting reticle; the bold moment is now a
+> lock-on (reticle spins in from 2.2x, square rings ripple) at the end of the arc. Map: Mapbox `dark-v11` recoloured
+> layer by layer when `VITE_MAPBOX_TOKEN` is set, else OpenFreeMap with the same palette. Logo recoloured to match.
+> The original direction is kept below for reference.
+
 Started from UI UX Pro Max (`search.py "desktop utility map GPS location tool dark" --design-system`; raw output kept in
 `generator-output.md`), then revised. See "What changed" below.
 

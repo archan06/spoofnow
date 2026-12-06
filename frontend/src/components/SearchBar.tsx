@@ -4,7 +4,7 @@
  * (debounced 400 ms; the backend keeps it to 1 request/s). Restyled to the chart tokens.
  */
 import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent } from "react"
-import { Crosshair, LoaderCircle, MapPin, Search } from "lucide-react"
+import { Crosshair, LoaderCircle, MapPin } from "lucide-react"
 import { api, parseCoords, fmtCoord, type Spot } from "@/api"
 import { copy } from "@/copy"
 import { cn } from "@/lib/utils"
@@ -73,8 +73,8 @@ export const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar({
 
   return (
     <div className="relative w-full">
-      <div className="flex h-11 items-center gap-2 rounded-lg border border-contour bg-shoal px-3 focus-within:border-overprint">
-        <Search className="size-4 shrink-0 text-ink-muted" aria-hidden />
+      <div className="hud flex h-11 items-center gap-2 rounded-sm border border-contour bg-shoal/95 px-3 backdrop-blur-sm focus-within:border-overprint">
+        <span className="glow shrink-0 text-body font-bold text-overprint" aria-hidden>›</span>
         <input
           ref={input}
           value={q}
@@ -99,7 +99,7 @@ export const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar({
       </div>
 
       {showList && (
-        <div className="absolute inset-x-0 top-12 z-20 overflow-hidden rounded-lg border border-contour bg-shoal">
+        <div className="absolute inset-x-0 top-12 z-20 overflow-hidden rounded-sm border border-contour bg-shoal">
           <div id={`${id}-list`} role="listbox" aria-label={copy.search.label} className="max-h-80 overflow-y-auto py-1">
             {hits.map((h, i) => (
               <div
@@ -110,7 +110,7 @@ export const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar({
                 onPointerMove={() => setActive(i)}
                 onPointerDown={(e) => e.preventDefault()}
                 onClick={() => choose(h)}
-                className={cn("flex cursor-pointer items-start gap-2.5 px-3 py-2", i === active && "bg-muted")}
+                className={cn("flex cursor-pointer items-start gap-2.5 border-l-2 border-transparent px-3 py-2", i === active && "border-overprint bg-muted")}
               >
                 {h.name ? <MapPin className="mt-0.5 size-4 shrink-0 text-ink-muted" aria-hidden /> : <Crosshair className="mt-0.5 size-4 shrink-0 text-ink-muted" aria-hidden />}
                 <span className="min-w-0">
