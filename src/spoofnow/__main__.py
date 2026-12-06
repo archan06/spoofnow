@@ -1,15 +1,36 @@
 """spoofnow            desktop window (pywebview) over the local API
 spoofnow serve      API only on 127.0.0.1:8765 (frontend dev server proxies to it)
-spoofnow tunneld    the root tunnel helper, started through the macOS admin prompt"""
+spoofnow tunneld LOG  the root tunnel helper, started through the macOS admin prompt"""
 
+import faulthandler
+import os
 import socket
 import sys
 import threading
+import time
 
-import uvicorn
+
+def _daemonize(log: str) -> None:
+    """Detach into a new session so tunneld outlives the admin prompt's shell, which takes its children with it.
+    Runs before any heavy import, so nothing is lost if the shell goes away early."""
+    if os.fork():
+        os._exit(0)
+    os.setsid()
+    if os.fork():
+        os._exit(0)
+    out = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
+    os.dup2(out, 1)
+    os.dup2(out, 2)
+    sys.stdout = os.fdopen(1, "w", buffering=1)
+    sys.stderr = os.fdopen(2, "w", buffering=1)
+    faulthandler.enable()  # a hard crash still leaves a trace in the log
+    print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} tunneld starting (pid {os.getpid()}, uid {os.getuid()})")
 
 
-def _serve(port: int) -> uvicorn.Server:
+def _serve(port: int):
+    import uvicorn
+
     from .server import create_app
 
     return uvicorn.Server(uvicorn.Config(create_app(), host="127.0.0.1", port=port, log_level="warning"))
@@ -18,6 +39,8 @@ def _serve(port: int) -> uvicorn.Server:
 def run() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "tunneld":
+        if len(sys.argv) > 2:
+            _daemonize(sys.argv[2])
         from pymobiledevice3.__main__ import main
 
         sys.argv = ["pymobiledevice3", "remote", "tunneld"]

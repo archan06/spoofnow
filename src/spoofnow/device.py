@@ -89,7 +89,8 @@ def start_tunneld() -> None:
     TUNNELD_LOG.parent.mkdir(parents=True, exist_ok=True)
     # The packaged .app has no `-m`; its binary takes the `tunneld` argument itself (see __main__).
     exe = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "spoofnow"]
-    cmd = f"nohup {shlex.join(exe + ['tunneld'])} >{shlex.quote(str(TUNNELD_LOG))} 2>&1 &"
+    # The helper daemonizes itself (new session, own log), so the command returns at once.
+    cmd = shlex.join(exe + ["tunneld", str(TUNNELD_LOG)])
     script = ('do shell script "%s" with administrator privileges '
               'with prompt "SpoofNow needs your password to open a connection to your iPhone."'
               % cmd.replace("\\", "\\\\").replace('"', '\\"'))
