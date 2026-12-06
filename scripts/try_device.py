@@ -12,7 +12,7 @@ import argparse
 import asyncio
 import sys
 
-from phantom.device import DeviceError, Phone, stop_tunneld, tunneld_running
+from spoofnow.device import DeviceError, Phone, stop_tunneld, tunneld_running
 
 
 async def main(a) -> None:

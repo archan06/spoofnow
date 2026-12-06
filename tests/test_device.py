@@ -1,6 +1,6 @@
 from pymobiledevice3 import exceptions as x
 
-from phantom.device import DeviceError, explain
+from spoofnow.device import DeviceError, explain
 
 
 def test_explain_maps_known_failures():

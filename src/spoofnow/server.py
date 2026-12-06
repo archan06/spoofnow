@@ -1,0 +1,461 @@
+"""FastAPI backend on 127.0.0.1: device state, location, routes, saved data, live status over a WebSocket."""
+
+import asyncio
+import contextlib
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import requests
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, ValidationError
+from pymobiledevice3 import usbmux
+
+from . import geo
+from .device import DeviceError, Phone, explain, stop_tunneld
+from .store import Store
+
+USER_AGENT = "SpoofNow/0.1 (personal desktop app)"
+OSRM = {"walk": "routed-foot", "cycle": "routed-bike", "drive": "routed-car"}
+DEFAULT_SPEED = {"walk": 5.0, "cycle": 15.0, "drive": 50.0}
+FRONTEND = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])) / "frontend" / "dist"
+
+
+class Spot(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    name: str | None = None
+
+
+class RoutePlan(BaseModel):
+    stops: list[list[float]] = Field(min_length=2)  # [lon, lat]
+    mode: str = "walk"
+
+
+class RouteStart(BaseModel):
+    coordinates: list[list[float]] = Field(min_length=2)
+    speed_kmh: float = Field(gt=0, le=1000)
+    loop: bool = False
+    jitter_m: float = Field(default=0, ge=0, le=50)
+
+
+class Rename(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class Schedule(BaseModel):
+    at: float  # unix seconds
+    kind: str = Field(pattern="^(location|route)$")
+    payload: dict
+    label: str | None = None
+
+
+class App:
+    """All live state. Device calls go through one lock so the route player and buttons never interleave."""
+
+    def __init__(self, store: Store):
+        self.store = store
+        self.phone: Phone | None = None
+        self.phase = "disconnected"  # disconnected | found | connecting | ready
+        self.error: dict | None = None
+        self.location: dict | None = None
+        self.route: dict | None = None
+        self.clients: set[WebSocket] = set()
+        self.lock = asyncio.Lock()
+        self.route_task: asyncio.Task | None = None
+        self.resume = asyncio.Event()
+        self.caffeinate: subprocess.Popen | None = None
+
+    def state(self):
+        return {
+            "phase": self.phase,
+            "device": self.phone.info if self.phone else None,
+            "error": self.error,
+            "location": self.location,
+            "route": self.route and {k: v for k, v in self.route.items() if k != "points"},
+        }
+
+    async def broadcast(self):
+        msg = self.state()
+        for ws in list(self.clients):
+            try:
+                await ws.send_json(msg)
+            except Exception:
+                self.clients.discard(ws)
+
+    def fail(self, e: BaseException) -> DeviceError:
+        err = explain(e)
+        self.error = {"code": err.code, "message": err.message}
+        return err
+
+    # ---- device ----
+    async def watch_devices(self):
+        """Notice a phone being plugged in or unplugged; connecting (password prompt) waits for the user."""
+        while True:
+            with contextlib.suppress(Exception):
+                serials = {d.serial for d in await usbmux.list_devices()}
+                if self.phone and self.phone.info.get("udid") not in serials and not self.route_task:
+                    await self.drop_phone()
+                elif not self.phone and serials:
+                    async with self.lock:
+                        phone = Phone()
+                        try:
+                            await phone.connect()
+                            self.phone, self.phase, self.error = phone, "found", None
+                        except Exception as e:  # e.g. locked or not trusted yet: show it, retry next tick
+                            await phone.close()
+                            self.fail(e)
+                    await self.broadcast()
+            await asyncio.sleep(3)
+
+    async def drop_phone(self):
+        if self.phone:
+            await self.phone.close()
+        self.phone, self.phase, self.location = None, "disconnected", None
+        self.caffeinate_off()
+        await self.broadcast()
+
+    async def ensure_ready(self):
+        """Connect and prepare (Developer Mode, tunnel, disk image) once; must hold self.lock."""
+        if self.phase == "ready":
+            return
+        if self.phone is None:
+            self.phone = Phone()
+            await self.phone.connect()
+        self.phase, self.error = "connecting", None
+        await self.broadcast()
+        try:
+            await self.phone.prepare()
+        except BaseException:
+            self.phase = "found"
+            raise
+        self.phase = "ready"
+
+    async def device_call(self, fn, *args):
+        async with self.lock:
+            try:
+                await self.ensure_ready()
+                await fn(self.phone, *args)
+                self.error = None
+            except Exception as e:
+                raise self.fail(e) from e
+            finally:
+                await self.broadcast()
+
+    # ---- location ----
+    def caffeinate_on(self):
+        if self.caffeinate is None and sys.platform == "darwin":
+            # -w: dies with us even if we crash
+            self.caffeinate = subprocess.Popen(["caffeinate", "-dis", "-w", str(os.getpid())])
+
+    def caffeinate_off(self):
+        if self.caffeinate:
+            self.caffeinate.terminate()
+            self.caffeinate = None
+
+    async def set_location(self, spot: Spot, record=True):
+        await self.device_call(lambda p: p.set_location(spot.lat, spot.lon))
+        self.location = spot.model_dump()
+        self.caffeinate_on()
+        if record:
+            self.store.add_history(spot.name, spot.lat, spot.lon)
+        await self.broadcast()
+
+    async def restore(self):
+        await self.stop_route()
+        await self.device_call(lambda p: p.clear_location())
+        self.location = None
+        self.caffeinate_off()
+        await self.broadcast()
+
+    # ---- routes ----
+    async def start_route(self, r: RouteStart):
+        await self.stop_route()
+        points = geo.interpolate(r.coordinates, r.speed_kmh / 3.6)  # one point per second of travel
+        self.route = {"state": "playing", "index": 0, "total": len(points), "speed_kmh": r.speed_kmh,
+                      "loop": r.loop, "coordinates": r.coordinates, "points": points}
+        self.resume.set()
+        self.route_task = asyncio.create_task(self._play(points, r.loop, r.jitter_m))
+        await self.broadcast()
+
+    async def _play(self, points, loop, jitter_m):
+        loop_t = asyncio.get_running_loop()
+        i, next_t = 0, loop_t.time()
+        try:
+            while True:
+                if not self.resume.is_set():
+                    await self.resume.wait()
+                    next_t = loop_t.time()
+                p = geo.jitter(points[i], jitter_m) if jitter_m else points[i]
+                try:
+                    await self.device_call(lambda ph: ph.set_location(p[1], p[0]))
+                except DeviceError:
+                    self.pause_route()  # error is already in state; the user resumes after fixing it
+                    await self.broadcast()
+                    continue
+                self.location = {"lat": p[1], "lon": p[0], "name": None}
+                self.route["index"] = i
+                self.caffeinate_on()
+                await self.broadcast()
+                i += 1
+                if i == len(points):
+                    if not loop:
+                        break
+                    i = 0
+                next_t += 1
+                await asyncio.sleep(max(0.0, next_t - loop_t.time()))
+        finally:
+            self.route, self.route_task = None, None
+            await self.broadcast()
+
+    def pause_route(self):
+        if self.route:
+            self.route["state"] = "paused"
+            self.resume.clear()
+
+    def resume_route(self):
+        if self.route:
+            self.route["state"] = "playing"
+            self.resume.set()
+
+    async def stop_route(self):
+        task = self.route_task
+        if task:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    # ---- schedules ----
+    async def run_schedules(self):
+        while True:
+            for s in self.store.schedules():
+                if s["at"] <= time.time():
+                    self.store.delete_schedule(s["id"])
+                    with contextlib.suppress(DeviceError, ValueError):
+                        if s["kind"] == "location":
+                            await self.set_location(Spot(**s["payload"]))
+                        else:
+                            await self.start_route(RouteStart(**s["payload"]))
+            await asyncio.sleep(5)
+
+    async def shutdown(self):
+        with contextlib.suppress(Exception):
+            if self.location and self.store.settings()["restore_on_quit"]:
+                await asyncio.wait_for(self.restore(), 10)
+        await self.stop_route()
+        self.caffeinate_off()
+        if self.phone:
+            started = self.phone.started_tunneld
+            await self.phone.close()
+            if started:
+                stop_tunneld()
+
+
+# ---- outside services (rate-limited, proper User-Agent) ----
+
+_nominatim_lock = asyncio.Lock()
+_nominatim_last = 0.0
+_search_cache: dict[str, list] = {}
+
+
+async def nominatim_search(q: str):
+    global _nominatim_last
+    if q in _search_cache:
+        return _search_cache[q]
+    async with _nominatim_lock:  # Nominatim policy: at most 1 request per second
+        await asyncio.sleep(max(0.0, _nominatim_last + 1 - time.monotonic()))
+        _nominatim_last = time.monotonic()
+        r = await asyncio.to_thread(requests.get, "https://nominatim.openstreetmap.org/search",
+                                    params={"q": q, "format": "jsonv2", "limit": 6},
+                                    headers={"User-Agent": USER_AGENT}, timeout=10)
+    r.raise_for_status()
+    out = [{"name": h["display_name"], "lat": float(h["lat"]), "lon": float(h["lon"])} for h in r.json()]
+    _search_cache[q] = out
+    return out
+
+
+async def osrm_route(stops, mode):
+    path = ";".join(f"{lon},{lat}" for lon, lat in stops)
+    r = await asyncio.to_thread(
+        requests.get, f"https://routing.openstreetmap.de/{OSRM[mode]}/route/v1/driving/{path}",
+        params={"overview": "full", "geometries": "geojson"}, headers={"User-Agent": USER_AGENT}, timeout=15)
+    data = r.json()
+    if data.get("code") != "Ok":
+        raise HTTPException(422, {"code": "no_route", "message": data.get("message", "No route")})
+    route = data["routes"][0]
+    return {"coordinates": route["geometry"]["coordinates"], "distance_m": route["distance"],
+            "duration_s": route["duration"], "speed_kmh": DEFAULT_SPEED[mode]}
+
+
+# ---- HTTP ----
+
+def create_app(store: Store | None = None) -> FastAPI:
+    state = App(store or Store())
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_):
+        tasks = [asyncio.create_task(state.watch_devices()), asyncio.create_task(state.run_schedules())]
+        yield
+        for t in tasks:
+            t.cancel()
+        await state.shutdown()
+
+    api = FastAPI(lifespan=lifespan)
+    api.state.app = state
+    store_ = state.store
+
+    @api.exception_handler(DeviceError)
+    async def device_error(_, e: DeviceError):
+        return JSONResponse({"code": e.code, "message": e.message}, status_code=409)
+
+    @api.get("/api/state")
+    async def get_state():
+        return state.state()
+
+    @api.post("/api/device/connect")
+    async def connect():
+        async with state.lock:
+            try:
+                await state.ensure_ready()
+                state.error = None
+            except Exception as e:
+                raise state.fail(e) from e
+            finally:
+                await state.broadcast()
+        return state.state()
+
+    @api.post("/api/device/wifi")
+    async def wifi():
+        await state.device_call(lambda p: p.enable_wifi())
+        return {"ok": True}
+
+    @api.post("/api/location")
+    async def set_location(spot: Spot):
+        await state.stop_route()
+        await state.set_location(spot)
+        return state.state()
+
+    @api.post("/api/location/clear")
+    async def clear_location():
+        await state.restore()
+        return state.state()
+
+    @api.get("/api/search")
+    async def search(q: str):
+        q = q.strip()
+        if len(q) < 2:
+            return []
+        try:
+            return await nominatim_search(q)
+        except requests.RequestException as e:
+            raise HTTPException(502, {"code": "search_failed", "message": str(e)}) from e
+
+    @api.post("/api/route/plan")
+    async def plan(body: RoutePlan):
+        if body.mode not in OSRM:
+            raise HTTPException(422, {"code": "bad_mode", "message": body.mode})
+        try:
+            return await osrm_route(body.stops, body.mode)
+        except requests.RequestException as e:
+            raise HTTPException(502, {"code": "route_failed", "message": str(e)}) from e
+
+    @api.post("/api/route/start")
+    async def route_start(body: RouteStart):
+        await state.start_route(body)
+        return state.state()
+
+    @api.post("/api/route/pause")
+    async def route_pause():
+        state.pause_route()
+        await state.broadcast()
+        return state.state()
+
+    @api.post("/api/route/resume")
+    async def route_resume():
+        state.error = None
+        state.resume_route()
+        await state.broadcast()
+        return state.state()
+
+    @api.post("/api/route/stop")
+    async def route_stop():
+        await state.stop_route()
+        return state.state()
+
+    @api.get("/api/places")
+    async def places():
+        return store_.places()
+
+    @api.post("/api/places")
+    async def add_place(spot: Spot):
+        pid = store_.add_place(spot.name or f"{spot.lat:.5f}, {spot.lon:.5f}", spot.lat, spot.lon)
+        return {"id": pid}
+
+    @api.patch("/api/places/{pid}")
+    async def rename_place(pid: int, body: Rename):
+        store_.rename_place(pid, body.name)
+        return {"ok": True}
+
+    @api.delete("/api/places/{pid}")
+    async def delete_place(pid: int):
+        store_.delete_place(pid)
+        return {"ok": True}
+
+    @api.get("/api/history")
+    async def history():
+        return store_.history()
+
+    @api.delete("/api/history")
+    async def clear_history():
+        store_.clear_history()
+        return {"ok": True}
+
+    @api.get("/api/settings")
+    async def settings():
+        return store_.settings()
+
+    @api.patch("/api/settings")
+    async def update_settings(changes: dict):
+        store_.update_settings(changes)
+        return store_.settings()
+
+    @api.get("/api/schedules")
+    async def schedules():
+        return store_.schedules()
+
+    @api.post("/api/schedules")
+    async def add_schedule(body: Schedule):
+        try:  # validate now, not at fire time
+            (Spot if body.kind == "location" else RouteStart)(**body.payload)
+        except ValidationError as e:
+            raise HTTPException(422, {"code": "bad_schedule", "message": str(e)}) from e
+        return {"id": store_.add_schedule(body.at, body.kind, body.payload, body.label)}
+
+    @api.delete("/api/schedules/{sid}")
+    async def delete_schedule(sid: int):
+        store_.delete_schedule(sid)
+        return {"ok": True}
+
+    @api.websocket("/api/ws")
+    async def ws(sock: WebSocket):
+        await sock.accept()
+        state.clients.add(sock)
+        await sock.send_json(state.state())
+        with contextlib.suppress(WebSocketDisconnect):
+            while True:
+                await sock.receive_text()
+        state.clients.discard(sock)
+
+    if FRONTEND.exists():
+        api.mount("/assets", StaticFiles(directory=FRONTEND / "assets"), name="assets")
+
+        @api.get("/{path:path}")
+        async def spa(path: str):
+            f = FRONTEND / path
+            return FileResponse(f if path and f.is_file() and FRONTEND in f.resolve().parents else FRONTEND / "index.html")
+
+    return api

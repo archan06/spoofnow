@@ -1,5 +1,5 @@
 [project]
-name = "phantom"
+name = "spoofnow"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
@@ -7,12 +7,20 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.165.2",
     "pymobiledevice3>=11.69.1",
+    "pywebview>=6.2.1",
     "uvicorn[standard]>=0.55.0",
 ]
 
 [project.scripts]
-phantom = "phantom:main"
+spoofnow = "spoofnow:main"
 
 [build-system]
 requires = ["uv_build>=0.13.1,<0.14.0"]
 build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.18.0",
+    "pyinstaller>=6.22.3",
+    "pytest>=9.2.0",
+]

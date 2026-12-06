@@ -29,7 +29,7 @@ from pymobiledevice3.tunneld.api import (
 )
 
 TUNNELD_URL = "http://%s:%d" % TUNNELD_DEFAULT_ADDRESS
-TUNNELD_LOG = Path.home() / "Library/Logs/Phantom/tunneld.log"
+TUNNELD_LOG = Path.home() / "Library/Logs/SpoofNow/tunneld.log"
 
 
 class DeviceError(Exception):
@@ -86,11 +86,11 @@ async def tunneld_running() -> bool:
 def start_tunneld() -> None:
     """Start tunneld as root via the macOS admin prompt. Returns once it was launched."""
     TUNNELD_LOG.parent.mkdir(parents=True, exist_ok=True)
-    # shortcut: uses this Python's pymobiledevice3; the packaging stage swaps in the bundled binary.
-    cmd = (f"nohup {shlex.quote(sys.executable)} -m pymobiledevice3 remote tunneld "
-           f">{shlex.quote(str(TUNNELD_LOG))} 2>&1 &")
+    # The packaged .app has no `-m`; its binary takes the `tunneld` argument itself (see __main__).
+    exe = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "spoofnow"]
+    cmd = f"nohup {shlex.join(exe + ['tunneld'])} >{shlex.quote(str(TUNNELD_LOG))} 2>&1 &"
     script = ('do shell script "%s" with administrator privileges '
-              'with prompt "Phantom needs your password to open a connection to your iPhone."'
+              'with prompt "SpoofNow needs your password to open a connection to your iPhone."'
               % cmd.replace("\\", "\\\\").replace('"', '\\"'))
     r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
     if r.returncode != 0:
