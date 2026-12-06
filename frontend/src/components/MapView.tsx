@@ -1,10 +1,14 @@
 import { useEffect, useRef } from "react"
 import * as maplibregl from "maplibre-gl"
 import "maplibre-gl/dist/maplibre-gl.css"
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url"
 import type { Feature } from "geojson"
 import type { LngLat, Spot } from "@/api"
 import { applyPalette, buildStyle, palettes } from "@/mapStyle"
 import { copy } from "@/copy"
+
+// Vite emits the worker as an asset only when it is imported explicitly
+maplibregl.setWorkerUrl(workerUrl)
 
 const PIN = "M0,96 C-10,76 -40,46 -40,0 A40,40 0 1 1 40,0 C40,46 10,76 0,96 Z"
 const pinSvg = (fill: string, stroke: string, hole: string) =>

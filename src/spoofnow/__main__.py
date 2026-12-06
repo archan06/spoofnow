@@ -21,7 +21,7 @@ def run() -> None:
         from pymobiledevice3.__main__ import main
 
         sys.argv = ["pymobiledevice3", "remote", "tunneld"]
-        main()
+        sys.exit(main())
     elif cmd == "serve":
         _serve(8765).run()
     else:

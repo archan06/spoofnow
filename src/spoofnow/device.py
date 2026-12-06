@@ -17,6 +17,7 @@ from packaging.version import Version
 from pymobiledevice3 import exceptions as x
 from pymobiledevice3 import usbmux
 from pymobiledevice3.lockdown import create_using_usbmux
+from pymobiledevice3.services.amfi import AmfiService
 from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
 from pymobiledevice3.services.dvt.instruments.location_simulation import LocationSimulation
 from pymobiledevice3.services.mobile_image_mounter import auto_mount
@@ -165,6 +166,8 @@ class Phone:
         """Developer Mode check, tunnel (iOS 17+) and developer image mount."""
         try:
             if self.lockdown.has_developer_mode and not await self.lockdown.get_developer_mode_status():
+                with contextlib.suppress(Exception):  # makes the Developer Mode switch appear in Settings
+                    await AmfiService(self.lockdown).reveal_developer_mode_option_in_ui()
                 raise x.DeveloperModeIsNotEnabledError()
             if self.modern:
                 if not await tunneld_running():

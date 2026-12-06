@@ -141,7 +141,7 @@ export const copy = {
     route_failed: "Couldn't reach the routing service. Check your internet connection.",
     no_route: "No route between these stops. Try a different travel mode or move a stop.",
     search_failed: "Search isn't available right now. Check your internet connection.",
-    offline: "SpoofNow lost touch with its background service. Quit and open it again.",
+    offline: "SpoofNow can't reach its background service. Quit and open it again.",
     unknown: "Something went wrong talking to your iPhone. Unplug it, plug it back in and try again.",
   } as Record<string, string>,
 }
