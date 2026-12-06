@@ -9,15 +9,14 @@ from pathlib import Path
 DATA_DIR = (Path.home() / "Library/Application Support/SpoofNow" if sys.platform == "darwin"
             else Path.home() / ".spoofnow")
 
-DEFAULT_SETTINGS = {"restore_on_quit": True, "units": "kmh", "jitter_m": 0, "theme": "system"}
+DEFAULT_SETTINGS = {"restore_on_quit": True, "units": "kmh", "jitter_m": 0, "theme": "dark"}
 HISTORY_LIMIT = 50
 
 
 class Store:
     def __init__(self, path: Path | None = None):
-        if path is None:
-            DATA_DIR.mkdir(parents=True, exist_ok=True)
-            path = DATA_DIR / "spoofnow.db"
+        path = path or DATA_DIR / "spoofnow.db"
+        path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""

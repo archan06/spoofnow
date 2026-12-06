@@ -1,0 +1,102 @@
+import { useEffect, useState } from "react"
+
+export type LngLat = [number, number] // [lon, lat], the MapLibre order
+export interface Spot { lat: number; lon: number; name?: string | null }
+export interface Place extends Spot { id: number; name: string; created: number }
+export interface HistoryItem extends Spot { id: number; at: number }
+export interface Schedule { id: number; at: number; kind: "location" | "route"; payload: any; label: string | null }
+export interface Settings { restore_on_quit: boolean; units: "kmh" | "mph"; jitter_m: number; theme: "dark" | "light" | "system" }
+export interface Device { udid: string; name: string; model: string | null; ios: string; connection: "usb" | "wifi" }
+export interface RouteState { state: "playing" | "paused"; index: number; total: number; speed_kmh: number; loop: boolean; coordinates: LngLat[] }
+export interface LiveState {
+  phase: "disconnected" | "found" | "connecting" | "ready"
+  device: Device | null
+  error: { code: string; message: string } | null
+  location: Spot | null
+  route: RouteState | null
+}
+export interface Plan { coordinates: LngLat[]; distance_m: number; duration_s: number; speed_kmh: number }
+export interface SearchHit { name: string; lat: number; lon: number }
+
+export class ApiError extends Error {
+  code: string
+  constructor(code: string, message: string) { super(message); this.code = code }
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(`/api${path}`, {
+      method,
+      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError("offline", "fetch failed")
+  }
+  const data = await res.json().catch(() => null)
+  if (!res.ok) {
+    const err = data?.detail && typeof data.detail === "object" && !Array.isArray(data.detail) ? data.detail : data
+    throw new ApiError(err?.code ?? (res.status === 422 ? "bad_coordinates" : "unknown"), err?.message ?? res.statusText)
+  }
+  return data as T
+}
+
+export const api = {
+  connect: () => call<LiveState>("POST", "/device/connect"),
+  wifi: () => call("POST", "/device/wifi"),
+  setLocation: (s: Spot) => call<LiveState>("POST", "/location", s),
+  restore: () => call<LiveState>("POST", "/location/clear"),
+  search: (q: string) => call<SearchHit[]>("GET", `/search?q=${encodeURIComponent(q)}&lang=${encodeURIComponent(navigator.language)}`),
+  plan: (stops: LngLat[], mode: string) => call<Plan>("POST", "/route/plan", { stops, mode }),
+  startRoute: (b: { coordinates: LngLat[]; speed_kmh: number; loop: boolean; jitter_m: number }) => call<LiveState>("POST", "/route/start", b),
+  pauseRoute: () => call<LiveState>("POST", "/route/pause"),
+  resumeRoute: () => call<LiveState>("POST", "/route/resume"),
+  stopRoute: () => call<LiveState>("POST", "/route/stop"),
+  places: () => call<Place[]>("GET", "/places"),
+  addPlace: (s: Spot) => call<{ id: number }>("POST", "/places", s),
+  renamePlace: (id: number, name: string) => call("PATCH", `/places/${id}`, { name }),
+  deletePlace: (id: number) => call("DELETE", `/places/${id}`),
+  history: () => call<HistoryItem[]>("GET", "/history"),
+  clearHistory: () => call("DELETE", "/history"),
+  settings: () => call<Settings>("GET", "/settings"),
+  updateSettings: (s: Partial<Settings>) => call<Settings>("PATCH", "/settings", s),
+  schedules: () => call<Schedule[]>("GET", "/schedules"),
+  addSchedule: (s: Omit<Schedule, "id">) => call<{ id: number }>("POST", "/schedules", s),
+  deleteSchedule: (id: number) => call("DELETE", `/schedules/${id}`),
+}
+
+const EMPTY: LiveState = { phase: "disconnected", device: null, error: null, location: null, route: null }
+
+/** Live backend state over the WebSocket; reconnects every 2 s if the socket drops. */
+export function useLiveState(): [LiveState, boolean] {
+  const [state, setState] = useState<LiveState>(EMPTY)
+  const [online, setOnline] = useState(true)
+  useEffect(() => {
+    let ws: WebSocket | null = null
+    let timer: number | undefined
+    let closed = false
+    const open = () => {
+      ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/ws`)
+      ws.onopen = () => setOnline(true)
+      ws.onmessage = (e) => setState(JSON.parse(e.data))
+      ws.onclose = () => {
+        setOnline(false)
+        if (!closed) timer = window.setTimeout(open, 2000)
+      }
+    }
+    open()
+    return () => { closed = true; clearTimeout(timer); ws?.close() }
+  }, [])
+  return [state, online]
+}
+
+/** "48.8584, 2.2945" or "48.8584 2.2945" -> Spot, else null. */
+export function parseCoords(text: string): Spot | null {
+  const m = text.trim().match(/^(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)$/)
+  if (!m) return null
+  const lat = Number(m[1]), lon = Number(m[2])
+  return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? { lat, lon } : null
+}
+
+export const fmtCoord = (s: Spot) => `${s.lat.toFixed(5)}, ${s.lon.toFixed(5)}`

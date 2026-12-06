@@ -16,12 +16,13 @@ from pydantic import BaseModel, Field, ValidationError
 from pymobiledevice3 import usbmux
 
 from . import geo
-from .device import DeviceError, Phone, explain, stop_tunneld
-from .store import Store
+from .device import DeviceError, FakePhone, Phone, explain, stop_tunneld
+from .store import DATA_DIR, Store
 
 USER_AGENT = "SpoofNow/0.1 (personal desktop app)"
 OSRM = {"walk": "routed-foot", "cycle": "routed-bike", "drive": "routed-car"}
 DEFAULT_SPEED = {"walk": 5.0, "cycle": 15.0, "drive": 50.0}
+PhoneClass = FakePhone if os.environ.get("SPOOFNOW_FAKE_DEVICE") else Phone
 FRONTEND = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])) / "frontend" / "dist"
 
 
@@ -95,6 +96,10 @@ class App:
     # ---- device ----
     async def watch_devices(self):
         """Notice a phone being plugged in or unplugged; connecting (password prompt) waits for the user."""
+        if PhoneClass is FakePhone:
+            self.phone, self.phase = FakePhone(), "found"
+            await self.phone.connect()
+            return await self.broadcast()
         while True:
             with contextlib.suppress(Exception):
                 serials = {d.serial for d in await usbmux.list_devices()}
@@ -124,7 +129,7 @@ class App:
         if self.phase == "ready":
             return
         if self.phone is None:
-            self.phone = Phone()
+            self.phone = PhoneClass()
             await self.phone.connect()
         self.phase, self.error = "connecting", None
         await self.broadcast()
@@ -262,19 +267,20 @@ _nominatim_last = 0.0
 _search_cache: dict[str, list] = {}
 
 
-async def nominatim_search(q: str):
+async def nominatim_search(q: str, lang: str = "en"):
     global _nominatim_last
-    if q in _search_cache:
-        return _search_cache[q]
+    key = f"{lang}:{q}"
+    if key in _search_cache:
+        return _search_cache[key]
     async with _nominatim_lock:  # Nominatim policy: at most 1 request per second
         await asyncio.sleep(max(0.0, _nominatim_last + 1 - time.monotonic()))
         _nominatim_last = time.monotonic()
         r = await asyncio.to_thread(requests.get, "https://nominatim.openstreetmap.org/search",
-                                    params={"q": q, "format": "jsonv2", "limit": 6},
+                                    params={"q": q, "format": "jsonv2", "limit": 6, "accept-language": lang},
                                     headers={"User-Agent": USER_AGENT}, timeout=10)
     r.raise_for_status()
     out = [{"name": h["display_name"], "lat": float(h["lat"]), "lon": float(h["lon"])} for h in r.json()]
-    _search_cache[q] = out
+    _search_cache[key] = out
     return out
 
 
@@ -294,7 +300,7 @@ async def osrm_route(stops, mode):
 # ---- HTTP ----
 
 def create_app(store: Store | None = None) -> FastAPI:
-    state = App(store or Store())
+    state = App(store or Store(DATA_DIR / "fake-device.db" if PhoneClass is FakePhone else None))
 
     @contextlib.asynccontextmanager
     async def lifespan(_):
@@ -345,12 +351,12 @@ def create_app(store: Store | None = None) -> FastAPI:
         return state.state()
 
     @api.get("/api/search")
-    async def search(q: str):
+    async def search(q: str, lang: str = "en"):
         q = q.strip()
         if len(q) < 2:
             return []
         try:
-            return await nominatim_search(q)
+            return await nominatim_search(q, lang[:20])
         except requests.RequestException as e:
             raise HTTPException(502, {"code": "search_failed", "message": str(e)}) from e
 

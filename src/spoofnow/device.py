@@ -234,3 +234,28 @@ class Phone:
                 with contextlib.suppress(Exception):
                     await c.close()
         self.rsd = self.lockdown = None
+
+
+class FakePhone(Phone):
+    """Stands in for an iPhone when SPOOFNOW_FAKE_DEVICE=1, so the UI and route player run without hardware."""
+
+    async def connect(self, udid=None) -> dict:
+        self.info = {"udid": "fake", "name": "Test iPhone", "model": "iPhone16,1", "ios": "18.2", "connection": "usb"}
+        return self.info
+
+    async def prepare(self, tunnel_wait: float = 30) -> None:
+        await asyncio.sleep(0.5)
+
+    async def enable_wifi(self) -> None:
+        pass
+
+    async def set_location(self, lat: float, lon: float) -> None:
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise DeviceError("bad_coordinates", "Those coordinates are out of range.")
+        self.last = (lat, lon)
+
+    async def clear_location(self) -> None:
+        self.last = None
+
+    async def close(self) -> None:
+        pass

@@ -1,0 +1,151 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource/barlow/400.css";
+@import "@fontsource/barlow/500.css";
+@import "@fontsource/barlow/600.css";
+@import "@fontsource/barlow-semi-condensed/500.css";
+@import "@fontsource/barlow-semi-condensed/600.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* SpoofNow tokens (design-system/spoofnow/MASTER.md). Light = chart paper, .dark = night chart (default). */
+:root {
+  --deep: #E6ECEB;      /* deep sounding: app bg, water */
+  --shoal: #F7F8F5;     /* panels, land */
+  --contour: #C5D0CF;   /* hairlines, roads */
+  --ink: #13252B;
+  --ink-muted: #4D6166;
+  --overprint: #B8237A; /* magenta: simulated only */
+  --on-overprint: #FFFFFF;
+  --ready: #1F7A55;
+  --warn: #8A5A00;
+  --error: #B3261E;
+
+  --background: var(--deep);
+  --foreground: var(--ink);
+  --card: var(--shoal);
+  --card-foreground: var(--ink);
+  --popover: var(--shoal);
+  --popover-foreground: var(--ink);
+  --primary: var(--overprint);
+  --primary-foreground: var(--on-overprint);
+  --secondary: color-mix(in oklab, var(--contour) 45%, var(--shoal));
+  --secondary-foreground: var(--ink);
+  --muted: color-mix(in oklab, var(--contour) 35%, var(--shoal));
+  --muted-foreground: var(--ink-muted);
+  --accent: color-mix(in oklab, var(--contour) 40%, var(--shoal));
+  --accent-foreground: var(--ink);
+  --destructive: var(--error);
+  --border: var(--contour);
+  --input: var(--contour);
+  --ring: var(--overprint);
+  --radius: 0.5rem;
+}
+
+.dark {
+  --deep: #0E1A1F;
+  --shoal: #15252B;
+  --contour: #2B4148;
+  --ink: #DCE6E4;
+  --ink-muted: #93A7A9;
+  --overprint: #E0479E;
+  --on-overprint: #0E1A1F;
+  --ready: #5BBF95;
+  --warn: #E8A33D;
+  --error: #F07A6E;
+}
+
+@theme inline {
+  --font-sans: "Barlow", system-ui, sans-serif;
+  --font-heading: "Barlow Semi Condensed", "Barlow", sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  /* chart names, for readability in components */
+  --color-deep: var(--deep);
+  --color-shoal: var(--shoal);
+  --color-contour: var(--contour);
+  --color-ink: var(--ink);
+  --color-ink-muted: var(--ink-muted);
+  --color-overprint: var(--overprint);
+  --color-on-overprint: var(--on-overprint);
+  --color-ready: var(--ready);
+  --color-warn: var(--warn);
+  --color-error: var(--error);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  /* type scale */
+  --text-display: 28px;
+  --text-display--line-height: 32px;
+  --text-title: 20px;
+  --text-title--line-height: 26px;
+  --text-body: 15px;
+  --text-body--line-height: 22px;
+  --text-label: 13px;
+  --text-label--line-height: 18px;
+  --text-small: 12px;
+  --text-small--line-height: 16px;
+}
+
+@layer base {
+  * { @apply border-border; }
+  html, body, #root { height: 100%; }
+  body { @apply bg-background text-foreground font-sans text-body antialiased; overflow: hidden; }
+  :focus-visible { outline: 2px solid var(--overprint); outline-offset: 2px; }
+  .tabular { font-variant-numeric: tabular-nums; }
+}
+
+/* ---- the change-location moment ---- */
+.sn-pin { width: 34px; height: 46px; position: relative; pointer-events: none; }
+.sn-pin svg { position: absolute; inset: 0; overflow: visible; }
+.sn-pin.drop svg { animation: sn-drop 180ms cubic-bezier(.2,.9,.3,1.2) both; }
+.sn-ring {
+  position: absolute; left: 50%; bottom: 0; width: 18px; height: 18px; margin: 0 0 -9px -9px;
+  border: 1.5px solid var(--overprint); border-radius: 50%; opacity: 0; pointer-events: none;
+}
+.sn-pin.drop .sn-ring { animation: sn-ripple 700ms ease-out both; }
+.sn-pin.drop .sn-ring:nth-child(3) { animation-delay: 120ms; }
+.sn-pin.drop .sn-ring:nth-child(4) { animation-delay: 240ms; }
+@keyframes sn-drop { from { transform: translateY(-22px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes sn-ripple { from { transform: scale(.4); opacity: .9; } to { transform: scale(5); opacity: 0; } }
+
+.sn-stop {
+  width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--shoal); color: var(--ink); border: 2px solid var(--ink);
+  font: 600 12px/1 var(--font-heading);
+}
+
+.maplibregl-ctrl-attrib { font-size: 11px; background: color-mix(in oklab, var(--shoal) 80%, transparent) !important; color: var(--ink-muted); }
+.maplibregl-ctrl-attrib a { color: var(--ink-muted); }
+.maplibregl-ctrl-group { background: var(--shoal) !important; border: 1px solid var(--contour); box-shadow: none !important; }
+.maplibregl-ctrl-group button + button { border-top-color: var(--contour) !important; }
+.maplibregl-ctrl button:focus-visible, .maplibregl-ctrl summary:focus-visible { outline: 2px solid var(--overprint) !important; outline-offset: 1px; box-shadow: none !important; }
+.dark .maplibregl-ctrl-icon { filter: invert(.85); }
+
+/* small windows: the sidebar becomes a bottom sheet; zoom by scroll or pinch instead of buttons */
+@media (max-width: 760px) {
+  .maplibregl-ctrl-bottom-right .maplibregl-ctrl-group { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sn-pin.drop svg, .sn-pin.drop .sn-ring { animation: none; }
+  .sn-pin.drop .sn-ring { opacity: 0; }
+}
