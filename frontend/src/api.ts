@@ -11,6 +11,19 @@ export interface RemoteLinks { enabled: boolean; port: number; links: { ip: stri
 /** Set at build time in frontend/.env.local; turns on the Mapbox map and Mapbox address search. */
 export const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
 
+const nominatimSearch = (q: string) => call<SearchHit[]>("GET", `/search?q=${encodeURIComponent(q)}&lang=${encodeURIComponent(navigator.language)}`)
+
+/** Mapbox geocoding knows exact street addresses; Nominatim knows landmarks ("Shibuya Crossing") that Mapbox's
+ *  geocoder doesn't. Ask both, and lead with Mapbox when the query has a number (house number, postcode). */
+async function searchPlaces(q: string): Promise<SearchHit[]> {
+  if (!MAPBOX_TOKEN) return nominatimSearch(q)
+  const [mb, nom] = await Promise.allSettled([mapboxSearch(q), nominatimSearch(q)])
+  const a = mb.status === "fulfilled" ? mb.value : [], b = nom.status === "fulfilled" ? nom.value : []
+  if (!a.length && !b.length && mb.status === "rejected") throw mb.reason
+  const [first, second] = /\d/.test(q) ? [a, b] : [b, a]
+  return [...first.slice(0, 4), ...second.slice(0, 3)]
+}
+
 /** Mapbox geocoding: good at exact street addresses (house numbers), unlike Nominatim. */
 async function mapboxSearch(q: string): Promise<SearchHit[]> {
   const url = new URL("https://api.mapbox.com/search/geocode/v6/forward")
@@ -64,7 +77,7 @@ export const api = {
   wifi: () => call("POST", "/device/wifi"),
   setLocation: (s: Spot) => call<LiveState>("POST", "/location", s),
   restore: () => call<LiveState>("POST", "/location/clear"),
-  search: (q: string) => (MAPBOX_TOKEN ? mapboxSearch(q) : call<SearchHit[]>("GET", `/search?q=${encodeURIComponent(q)}&lang=${encodeURIComponent(navigator.language)}`)),
+  search: searchPlaces,
   remoteLinks: () => call<RemoteLinks>("GET", "/remote"),
   plan: (stops: LngLat[], mode: string) => call<Plan>("POST", "/route/plan", { stops, mode }),
   startRoute: (b: { coordinates: LngLat[]; speed_kmh: number; loop: boolean; jitter_m: number }) => call<LiveState>("POST", "/route/start", b),
