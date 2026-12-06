@@ -1,6 +1,6 @@
 """spoofnow            desktop window (pywebview) over the local API
 spoofnow serve      API only on 127.0.0.1:8765 (frontend dev server proxies to it)
-spoofnow tunneld LOG  the root tunnel helper, started through the macOS admin prompt"""
+spoofnow tunneld LOG [ADDRESSES]  the root tunnel helper, started through the macOS admin prompt"""
 
 import faulthandler
 import os
@@ -28,12 +28,15 @@ def _daemonize(log: str) -> None:
     print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} tunneld starting (pid {os.getpid()}, uid {os.getuid()})")
 
 
-def _serve(port: int):
+REMOTE_PORT = 8766  # fixed, so a phone bookmark keeps working
+
+
+def _serve(port: int, host: str = "127.0.0.1"):
     import uvicorn
 
     from .server import create_app
 
-    return uvicorn.Server(uvicorn.Config(create_app(), host="127.0.0.1", port=port, log_level="warning"))
+    return uvicorn.Server(uvicorn.Config(create_app(), host=host, port=port, log_level="warning"))
 
 
 def run() -> None:
@@ -41,6 +44,10 @@ def run() -> None:
     if cmd == "tunneld":
         if len(sys.argv) > 2:
             _daemonize(sys.argv[2])
+        if len(sys.argv) > 3:  # phones at fixed addresses (Tailscale); root has its own home, so the path comes in
+            from .remote_tunnel import install
+
+            install(sys.argv[3])
         from pymobiledevice3.__main__ import main
 
         sys.argv = ["pymobiledevice3", "remote", "tunneld"]
@@ -50,10 +57,16 @@ def run() -> None:
     else:
         import webview
 
-        with socket.socket() as s:  # a free port, so two copies never collide
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
-        server = _serve(port)
+        # All interfaces, so the phone remote can reach it; server.py refuses anything not from this Mac unless
+        # the remote is switched on and the request has the key. Falls back to a free port if 8766 is taken.
+        port = REMOTE_PORT
+        with socket.socket() as s:
+            try:
+                s.bind(("0.0.0.0", port))
+            except OSError:
+                s.bind(("0.0.0.0", 0))
+                port = s.getsockname()[1]
+        server = _serve(port, "0.0.0.0")
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()
         while not server.started:

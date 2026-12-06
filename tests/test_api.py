@@ -5,9 +5,12 @@ from fastapi.testclient import TestClient
 from spoofnow.server import create_app
 from spoofnow.store import Store
 
+LOCAL = ("127.0.0.1", 50000)
+PHONE = ("192.168.1.20", 50000)
+
 
 def test_saved_data_round_trip(tmp_path):
-    with TestClient(create_app(Store(tmp_path / "t.db"))) as c:
+    with TestClient(create_app(Store(tmp_path / "t.db")), client=LOCAL) as c:
         pid = c.post("/api/places", json={"lat": 1, "lon": 2, "name": "Home"}).json()["id"]
         c.patch(f"/api/places/{pid}", json={"name": "Cabin"})
         assert c.get("/api/places").json()[0]["name"] == "Cabin"
@@ -18,3 +21,18 @@ def test_saved_data_round_trip(tmp_path):
         assert c.post("/api/location", json={"lat": 200, "lon": 0}).status_code == 422
         st = c.get("/api/state").json()
         assert st["location"] is None and st["route"] is None
+
+
+def test_phone_remote_needs_switch_and_key(tmp_path):
+    store = Store(tmp_path / "t.db")
+    app = create_app(store)
+    with TestClient(app, client=LOCAL) as mac, TestClient(app, client=PHONE) as phone:
+        mac.get("/api/remote")  # makes the key
+        key = store.secret("remote_key")
+        assert phone.get("/api/state").status_code == 403                    # remote off
+        mac.patch("/api/settings", json={"remote_enabled": True})
+        assert phone.get("/api/state").status_code == 403                    # no key
+        assert phone.get("/api/state?key=wrong").status_code == 403
+        assert phone.get(f"/api/state?key={key}").status_code == 200        # key sets a cookie
+        assert phone.get("/api/state").status_code == 200                    # cookie remembered
+        assert phone.get("/api/remote").status_code == 403                   # links stay Mac-only

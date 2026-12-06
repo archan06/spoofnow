@@ -42,6 +42,21 @@ On iOS 17.4 and later you can drop the cable. Connect over USB once, open Settin
 
 Your Mac stays awake while a location is active, so a route keeps going when the screen sleeps.
 
+### Phone remote
+
+Control SpoofNow from your iPhone's browser instead of the Mac. In Settings, turn on **Control SpoofNow from your phone's browser** and scan the QR code with the iPhone camera. The link carries a secret key; anyone without it gets "403". The Mac still does the work, so it has to be on, awake and running SpoofNow, and the phone has to be on the same Wi-Fi (or on Tailscale, below). macOS may ask whether SpoofNow can accept incoming network connections: click **Allow**.
+
+### Away from home (Tailscale, experimental)
+
+Normally the Mac only finds the phone on the same Wi-Fi. With [Tailscale](https://tailscale.com) (a free private VPN) on both, the Mac can try to reach the phone wherever it is:
+
+1. Install Tailscale on the Mac and the iPhone and sign in to the same account on both.
+2. Connect the iPhone to SpoofNow once (USB or home Wi-Fi), so SpoofNow knows which phone it is.
+3. In SpoofNow Settings, enter the phone's Tailscale address (starts with `100.`, shown in the Tailscale app) and click **Save address**.
+4. For the phone remote away from home, scan the **Tailscale** QR code in Settings.
+
+This is untested: iOS may refuse the developer connection over a VPN. If the link drops (no signal, VPN off), the phone shows its real location until SpoofNow reconnects, which it retries every 10 seconds. Only traffic between your own devices goes through Tailscale; leave its "exit node" off and your normal browsing is unaffected.
+
 ## When something goes wrong
 
 SpoofNow says what happened and what to do. The common ones:
@@ -60,7 +75,7 @@ The connection log is in `~/Library/Logs/SpoofNow/tunneld.log`.
 
 Saved places, history, schedules and settings stay on your Mac in `~/Library/Application Support/SpoofNow/spoofnow.db`. SpoofNow sends only:
 
-- search text, to [Nominatim](https://nominatim.org) (OpenStreetMap's search, at most one request per second);
+- search text, to [Mapbox](https://www.mapbox.com) if you added a token (it finds exact street addresses), otherwise to [Nominatim](https://nominatim.org) (OpenStreetMap's search, at most one request per second);
 - route stops, to the [FOSSGIS OSRM servers](https://routing.openstreetmap.de);
 - map tile requests, to [Mapbox](https://www.mapbox.com) if you added a token, otherwise to [OpenFreeMap](https://openfreemap.org).
 

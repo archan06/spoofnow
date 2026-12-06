@@ -29,9 +29,12 @@ from pymobiledevice3.tunneld.api import (
     get_tunneld_tunnels,
 )
 
+from .store import DATA_DIR
+
 TUNNELD_URL = "http://%s:%d" % TUNNELD_DEFAULT_ADDRESS
 DVT_SERVICE = "com.apple.instruments.dtservicehub"
 MOUNT_TIMEOUT = 120  # seconds; the first mount downloads ~17 MB
+ADDRESSES_FILE = DATA_DIR / "phone_addresses.json"  # read by the root helper; written by the app (server.py)
 TUNNELD_LOG = Path.home() / "Library/Logs/SpoofNow/tunneld.log"
 
 
@@ -92,7 +95,8 @@ def start_tunneld() -> None:
     # The packaged .app has no `-m`; its binary takes the `tunneld` argument itself (see __main__).
     exe = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "spoofnow"]
     # The helper daemonizes itself (new session, own log), so the command returns at once.
-    cmd = shlex.join(exe + ["tunneld", str(TUNNELD_LOG)])
+    ADDRESSES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    cmd = shlex.join(exe + ["tunneld", str(TUNNELD_LOG), str(ADDRESSES_FILE)])
     script = ('do shell script "%s" with administrator privileges '
               'with prompt "SpoofNow needs your password to open a connection to your iPhone."'
               % cmd.replace("\\", "\\\\").replace('"', '\\"'))

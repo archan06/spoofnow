@@ -2,7 +2,11 @@
 
 import asyncio
 import contextlib
+import hmac
+import json
 import os
+import re
+import secrets
 import subprocess
 import sys
 import time
@@ -10,13 +14,14 @@ from pathlib import Path
 
 import requests
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import Request
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 from pymobiledevice3 import usbmux
 
 from . import geo
-from .device import DeviceError, FakePhone, Phone, explain, stop_tunneld, tunnel_udids
+from .device import ADDRESSES_FILE, DeviceError, FakePhone, Phone, explain, stop_tunneld, tunnel_udids
 from .store import DATA_DIR, Store
 
 USER_AGENT = "SpoofNow/0.1 (personal desktop app)"
@@ -117,11 +122,24 @@ class App:
                         try:
                             await phone.connect()
                             self.phone, self.phase, self.error = phone, "found", None
+                            self.remember_phone()
                         except Exception as e:  # e.g. locked or not trusted yet: show it, retry next tick
                             await phone.close()
                             self.fail(e)
                     await self.broadcast()
             await asyncio.sleep(3)
+
+    def write_addresses(self):
+        """Tell the root tunnel helper where to dial the phone when it's away (Tailscale address + last UDID)."""
+        ip, udid = self.store.settings()["phone_address"].strip(), self.store.secret("last_udid")
+        with contextlib.suppress(OSError):
+            ADDRESSES_FILE.write_text(json.dumps([{"ip": ip, "udid": udid}] if ip and udid else []))
+
+    def remember_phone(self):
+        udid = self.phone and self.phone.info.get("udid")
+        if udid and udid != "fake" and udid != self.store.secret("last_udid"):
+            self.store.set_secret("last_udid", udid)
+            self.write_addresses()
 
     async def switch_link(self):
         """The cable went in or out: reconnect over the link that is up now. On iOS 17+ the old session's end
@@ -338,6 +356,39 @@ def create_app(store: Store | None = None) -> FastAPI:
     api.state.app = state
     store_ = state.store
 
+    def is_local(host: str | None) -> bool:
+        return host in ("127.0.0.1", "::1")
+
+    def remote_ok(host: str | None, key: str | None) -> bool:
+        """Anything not from this Mac needs the phone remote switched on and the secret key."""
+        if is_local(host):
+            return True
+        real = store_.secret("remote_key")
+        return bool(store_.settings()["remote_enabled"] and real and key and hmac.compare_digest(key, real))
+
+    @api.middleware("http")
+    async def remote_guard(request: Request, call_next):
+        host = request.client.host if request.client else None
+        given = request.query_params.get("key") or request.cookies.get("sn_key")
+        if not remote_ok(host, given):
+            return PlainTextResponse("SpoofNow: open the phone link from Settings on your Mac (scan the QR code).", 403)
+        response = await call_next(request)
+        if not is_local(host) and request.query_params.get("key"):  # remember the key so bookmarks work
+            response.set_cookie("sn_key", given, max_age=365 * 86400, httponly=True, samesite="strict")
+        return response
+
+    @api.get("/api/remote")
+    async def remote_links(request: Request):
+        """Links for the phone remote: one per IPv4 address of this Mac (home Wi-Fi, Tailscale 100.x)."""
+        if not is_local(request.client.host if request.client else None):
+            raise HTTPException(403)
+        key = store_.secret("remote_key", lambda: secrets.token_urlsafe(24))
+        port = request.url.port
+        out = await asyncio.to_thread(subprocess.run, ["ifconfig"], capture_output=True, text=True)
+        ips = [ip for ip in re.findall(r"inet (\d+\.\d+\.\d+\.\d+)", out.stdout) if not ip.startswith("127.")]
+        return {"enabled": store_.settings()["remote_enabled"], "port": port,
+                "links": [{"ip": ip, "tailscale": ip.startswith("100."), "url": f"http://{ip}:{port}/?key={key}"} for ip in ips]}
+
     @api.exception_handler(DeviceError)
     async def device_error(_, e: DeviceError):
         return JSONResponse({"code": e.code, "message": e.message}, status_code=409)
@@ -451,6 +502,8 @@ def create_app(store: Store | None = None) -> FastAPI:
     @api.patch("/api/settings")
     async def update_settings(changes: dict):
         store_.update_settings(changes)
+        if "phone_address" in changes:
+            state.write_addresses()
         return store_.settings()
 
     @api.get("/api/schedules")
@@ -472,6 +525,9 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     @api.websocket("/api/ws")
     async def ws(sock: WebSocket):
+        if not remote_ok(sock.client.host if sock.client else None, sock.cookies.get("sn_key")):
+            await sock.close(code=1008)
+            return
         await sock.accept()
         state.clients.add(sock)
         await sock.send_json(state.state())

@@ -9,7 +9,8 @@ from pathlib import Path
 DATA_DIR = (Path.home() / "Library/Application Support/SpoofNow" if sys.platform == "darwin"
             else Path.home() / ".spoofnow")
 
-DEFAULT_SETTINGS = {"restore_on_quit": True, "units": "kmh", "jitter_m": 0, "theme": "dark"}
+DEFAULT_SETTINGS = {"restore_on_quit": True, "units": "kmh", "jitter_m": 0, "theme": "dark",
+                    "remote_enabled": False, "phone_address": ""}
 HISTORY_LIMIT = 50
 
 
@@ -68,8 +69,23 @@ class Store:
     # settings
     def settings(self):
         s = dict(DEFAULT_SETTINGS)
-        s.update({r["key"]: json.loads(r["value"]) for r in self._rows("SELECT * FROM settings")})
+        s.update({r["key"]: json.loads(r["value"]) for r in self._rows("SELECT * FROM settings")
+                  if r["key"] in DEFAULT_SETTINGS})
         return s
+
+    def secret(self, key: str, make=None):
+        """An internal value kept out of settings(): the remote key, the last phone's UDID."""
+        row = self._rows("SELECT value FROM settings WHERE key=?", key)
+        if row:
+            return json.loads(row[0]["value"])
+        if make is None:
+            return None
+        value = make()
+        self.set_secret(key, value)
+        return value
+
+    def set_secret(self, key: str, value) -> None:
+        self._write("INSERT OR REPLACE INTO settings VALUES (?,?)", key, json.dumps(value))
 
     def update_settings(self, changes: dict):
         with self.db:

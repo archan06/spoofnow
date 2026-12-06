@@ -1,0 +1,15 @@
+import { chromium } from "playwright"
+const out = process.argv[2]
+const b = await chromium.launch({ args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] })
+const p = await b.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: "dark" })
+const errs = []; p.on("pageerror", e => errs.push(String(e)))
+await p.goto("http://localhost:5174/"); await p.waitForTimeout(3000)
+await p.keyboard.press("Meta+k"); await p.keyboard.type("1600 Pennsylvania Avenue NW, Washington"); await p.waitForTimeout(2500)
+await p.screenshot({ path: `${out}/search-address.png`, clip: { x: 0, y: 0, width: 420, height: 420 } })
+await p.keyboard.press("Escape")
+await p.getByRole("button", { name: "Settings" }).click(); await p.waitForTimeout(300)
+await p.getByLabel("Control SpoofNow from your phone's browser").check(); await p.waitForTimeout(800)
+await p.locator("aside").screenshot({ path: `${out}/remote.png` })
+await p.getByLabel("Control SpoofNow from your phone's browser").uncheck(); await p.waitForTimeout(300)
+console.log(JSON.stringify(errs))
+await b.close()

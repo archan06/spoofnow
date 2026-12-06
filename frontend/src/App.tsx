@@ -30,7 +30,7 @@ function usePrefersDark() {
 
 export default function App() {
   const [live, online] = useLiveState()
-  const [settings, setSettings] = useState<Settings>({ restore_on_quit: true, units: "kmh", jitter_m: 0, theme: "dark" })
+  const [settings, setSettings] = useState<Settings>({ restore_on_quit: true, units: "kmh", jitter_m: 0, theme: "dark", remote_enabled: false, phone_address: "" })
   const [places, setPlaces] = useState<Place[]>([])
   const [history, setHistory] = useState<HistoryItem[]>([])
   const [schedules, setSchedules] = useState<Schedule[]>([])

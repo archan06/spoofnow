@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
+import QRCode from "qrcode"
 import { Bike, Car, Check, Clock, Copy, Footprints, Pause, Pencil, Play, Settings as Gear, Square, Trash2, X } from "lucide-react"
-import { fmtCoord, type HistoryItem, type LiveState, type Place, type Plan, type Schedule, type Settings, type Spot } from "@/api"
+import { api, fmtCoord, type HistoryItem, type LiveState, type Place, type Plan, type RemoteLinks, type Schedule, type Settings, type Spot } from "@/api"
 import { copy, errorText } from "@/copy"
 import { Button } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
@@ -354,7 +355,58 @@ export function SettingsPanel({ settings, onChange, onWifi, onClose, canWifi }: 
         <Button variant="outline" size="lg" disabled={!canWifi} onClick={onWifi}>{copy.settings.wifi}</Button>
         <p className="text-small text-ink-muted">{copy.settings.wifiHint}</p>
       </div>
+      <RemoteSection settings={settings} onChange={onChange} />
       <Button size="lg" variant="ghost" onClick={onClose}>{copy.settings.close}</Button>
     </div>
+  )
+}
+
+// ---- Phone remote + Tailscale address (shown on the Mac only: /api/remote refuses other devices) ----
+const IPV4 = /^(\d{1,3})(\.\d{1,3}){3}$/
+
+function RemoteSection({ settings, onChange }: { settings: Settings; onChange: (s: Partial<Settings>) => void }) {
+  const [links, setLinks] = useState<RemoteLinks | null>(null)
+  const [chosen, setChosen] = useState<string | null>(null)
+  const [qr, setQr] = useState("")
+  const [addr, setAddr] = useState(settings.phone_address)
+  const [addrMsg, setAddrMsg] = useState("")
+  useEffect(() => { api.remoteLinks().then(setLinks).catch(() => setLinks(null)) }, [settings.remote_enabled])
+  const link = links?.links.find((l) => l.url === chosen) ?? links?.links.find((l) => !l.tailscale) ?? links?.links[0]
+  useEffect(() => {
+    if (!link || !settings.remote_enabled) return setQr("")
+    QRCode.toString(link.url, { type: "svg", margin: 1, color: { dark: "#05080A", light: "#C6F6D9" } }).then(setQr)
+  }, [link?.url, settings.remote_enabled])
+  if (!links) return null
+  const saveAddr = () => {
+    const v = addr.trim()
+    if (v && !IPV4.test(v)) return setAddrMsg(copy.settings.phoneAddressBad)
+    onChange({ phone_address: v })
+    setAddrMsg(copy.settings.phoneAddressSaved)
+  }
+  return (
+    <section className="flex flex-col gap-2 border-t border-contour pt-4">
+      <h3 className="text-label font-bold uppercase tracking-wider text-ink-muted">{copy.settings.remote}</h3>
+      <Toggle checked={settings.remote_enabled} onChange={(v) => onChange({ remote_enabled: v })}>{copy.settings.remoteToggle}</Toggle>
+      {settings.remote_enabled && (links.links.length ? (
+        <>
+          {links.links.length > 1 && (
+            <SegmentedControl label={copy.settings.remote} value={link!.url} onValueChange={setChosen}
+              options={links.links.map((l) => ({ value: l.url, label: l.tailscale ? copy.settings.remoteTailscale : copy.settings.remoteHomeWifi }))} />
+          )}
+          {qr && <div className="w-44 self-center" role="img" aria-label={link!.url} dangerouslySetInnerHTML={{ __html: qr }} />}
+          <p className="break-all text-small text-ink tabular select-all">{link!.url}</p>
+          <p className="text-small text-ink-muted">{copy.settings.remoteHint}</p>
+        </>
+      ) : <p className="text-small text-ink-muted">{copy.settings.remoteNoLinks}</p>)}
+
+      <label htmlFor="sn-phone-addr" className="mt-2 text-label text-ink-muted">{copy.settings.phoneAddress}</label>
+      <div className="flex gap-2">
+        <input id="sn-phone-addr" value={addr} onChange={(e) => { setAddr(e.target.value); setAddrMsg("") }} placeholder="100.x.y.z" inputMode="decimal"
+          className="h-9 min-w-0 flex-1 rounded-sm border border-contour bg-deep px-2 text-label text-ink tabular" />
+        <Button variant="outline" size="lg" onClick={saveAddr}>{copy.settings.phoneAddressSave}</Button>
+      </div>
+      {addrMsg && <p className={cn("text-small", addrMsg === copy.settings.phoneAddressBad ? "text-error" : "text-ink")} role="status">{addrMsg}</p>}
+      <p className="text-small text-ink-muted">{copy.settings.phoneAddressHint}</p>
+    </section>
   )
 }

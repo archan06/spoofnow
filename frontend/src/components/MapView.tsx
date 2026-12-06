@@ -4,14 +4,13 @@ import "maplibre-gl/dist/maplibre-gl.css"
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url"
 import "mapbox-gl/dist/mapbox-gl.css"
 import type { Feature } from "geojson"
-import type { LngLat, Spot } from "@/api"
+import { MAPBOX_TOKEN, type LngLat, type Spot } from "@/api"
 import { applyPalette, buildStyle, palettes, recolorMapbox } from "@/mapStyle"
 import { copy } from "@/copy"
 
 // Mapbox when a token is set at build time (frontend/.env.local: VITE_MAPBOX_TOKEN=pk...), else MapLibre + OpenFreeMap.
 // The two share the API this file uses, so one code path drives either. Only one may load: MapLibre tags the
 // built-in Set/Error classes for its worker serializer, which then breaks Mapbox's ("reading 'omit'").
-const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
 type GL = typeof maplibregl
 async function loadGL(): Promise<GL> {
   if (MAPBOX_TOKEN) {

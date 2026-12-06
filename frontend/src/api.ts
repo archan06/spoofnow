@@ -5,7 +5,24 @@ export interface Spot { lat: number; lon: number; name?: string | null }
 export interface Place extends Spot { id: number; name: string; created: number }
 export interface HistoryItem extends Spot { id: number; at: number }
 export interface Schedule { id: number; at: number; kind: "location" | "route"; payload: any; label: string | null }
-export interface Settings { restore_on_quit: boolean; units: "kmh" | "mph"; jitter_m: number; theme: "dark" | "light" | "system" }
+export interface Settings { restore_on_quit: boolean; units: "kmh" | "mph"; jitter_m: number; theme: "dark" | "light" | "system"; remote_enabled: boolean; phone_address: string }
+export interface RemoteLinks { enabled: boolean; port: number; links: { ip: string; tailscale: boolean; url: string }[] }
+
+/** Set at build time in frontend/.env.local; turns on the Mapbox map and Mapbox address search. */
+export const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
+
+/** Mapbox geocoding: good at exact street addresses (house numbers), unlike Nominatim. */
+async function mapboxSearch(q: string): Promise<SearchHit[]> {
+  const url = new URL("https://api.mapbox.com/search/geocode/v6/forward")
+  url.search = new URLSearchParams({ q, access_token: MAPBOX_TOKEN!, limit: "6", autocomplete: "true", proximity: "ip", language: navigator.language.split("-")[0] }).toString()
+  const res = await fetch(url).catch(() => null)
+  if (!res?.ok) throw new ApiError("search_failed", res?.statusText ?? "fetch failed")
+  const data = await res.json()
+  return (data.features ?? []).map((f: any) => {
+    const p = f.properties
+    return { name: p.full_address ?? [p.name, p.place_formatted].filter(Boolean).join(", "), lat: p.coordinates.latitude, lon: p.coordinates.longitude }
+  })
+}
 export interface Device { udid: string; name: string; model: string | null; ios: string; connection: "usb" | "wifi" }
 export interface RouteState { state: "playing" | "paused"; index: number; total: number; speed_kmh: number; loop: boolean; coordinates: LngLat[] }
 export interface LiveState {
@@ -47,7 +64,8 @@ export const api = {
   wifi: () => call("POST", "/device/wifi"),
   setLocation: (s: Spot) => call<LiveState>("POST", "/location", s),
   restore: () => call<LiveState>("POST", "/location/clear"),
-  search: (q: string) => call<SearchHit[]>("GET", `/search?q=${encodeURIComponent(q)}&lang=${encodeURIComponent(navigator.language)}`),
+  search: (q: string) => (MAPBOX_TOKEN ? mapboxSearch(q) : call<SearchHit[]>("GET", `/search?q=${encodeURIComponent(q)}&lang=${encodeURIComponent(navigator.language)}`)),
+  remoteLinks: () => call<RemoteLinks>("GET", "/remote"),
   plan: (stops: LngLat[], mode: string) => call<Plan>("POST", "/route/plan", { stops, mode }),
   startRoute: (b: { coordinates: LngLat[]; speed_kmh: number; loop: boolean; jitter_m: number }) => call<LiveState>("POST", "/route/start", b),
   pauseRoute: () => call<LiveState>("POST", "/route/pause"),
