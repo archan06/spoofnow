@@ -21,7 +21,8 @@ from pydantic import BaseModel, Field, ValidationError
 from pymobiledevice3 import usbmux
 
 from . import geo
-from .device import ADDRESSES_FILE, DeviceError, FakePhone, Phone, explain, stop_tunneld, tunnel_udids
+from .device import (ADDRESSES_FILE, AWAKE_FILE, DeviceError, FakePhone, Phone, explain, start_tunneld, stop_tunneld,
+                     tunnel_udids, tunneld_running)
 from .store import DATA_DIR, Store
 
 USER_AGENT = "SpoofNow/0.1 (personal desktop app)"
@@ -80,6 +81,7 @@ class App:
         self.resume = asyncio.Event()
         self.caffeinate: subprocess.Popen | None = None
         self.auto_task: asyncio.Task | None = None
+        self.awake_written: bool | None = None
         self.auto_next = 0.0
 
     def state(self):
@@ -91,7 +93,23 @@ class App:
             "route": self.route and {k: v for k, v in self.route.items() if k != "points"},
         }
 
+    def sync_awake(self):
+        """Tell the root helper whether to keep the Mac awake with the lid closed (it polls the file)."""
+        mode = self.store.settings()["lid_awake"]
+        want = mode == "open" or (mode == "spoofed" and (self.location is not None or self.route is not None))
+        if want != self.awake_written:
+            with contextlib.suppress(OSError):
+                AWAKE_FILE.write_text("1" if want else "0")
+                self.awake_written = want
+
+    async def ensure_helper(self):
+        """Lid-closed wake needs the root helper even before a phone is ready (asks for the password)."""
+        if PhoneClass is FakePhone or self.store.settings()["lid_awake"] == "off" or await tunneld_running():
+            return
+        await asyncio.to_thread(start_tunneld)
+
     async def broadcast(self):
+        self.sync_awake()
         msg = self.state()
         for ws in list(self.clients):
             try:
@@ -377,7 +395,10 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     @contextlib.asynccontextmanager
     async def lifespan(_):
+        state.sync_awake()
         tasks = [asyncio.create_task(state.watch_devices()), asyncio.create_task(state.run_schedules())]
+        if store_.settings()["lid_awake"] == "open":
+            tasks.append(asyncio.create_task(state.ensure_helper()))
         yield
         for t in tasks:
             t.cancel()
@@ -535,6 +556,9 @@ def create_app(store: Store | None = None) -> FastAPI:
         store_.update_settings(changes)
         if "phone_address" in changes:
             state.write_addresses()
+        if "lid_awake" in changes:
+            state.sync_awake()
+            await state.ensure_helper()  # DeviceError (e.g. password cancelled) reaches the UI as a 409
         return store_.settings()
 
     @api.get("/api/schedules")

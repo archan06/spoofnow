@@ -35,6 +35,7 @@ from .store import DATA_DIR
 TUNNELD_URL = "http://%s:%d" % TUNNELD_DEFAULT_ADDRESS
 DVT_SERVICE = "com.apple.instruments.dtservicehub"
 MOUNT_TIMEOUT = 120  # seconds; the first mount downloads ~17 MB
+AWAKE_FILE = DATA_DIR / "keep_awake"  # "1" = the root helper keeps the Mac awake with the lid closed
 ADDRESSES_FILE = DATA_DIR / "phone_addresses.json"  # read by the root helper; written by the app (server.py)
 TUNNELD_LOG = Path.home() / "Library/Logs/SpoofNow/tunneld.log"
 
@@ -97,7 +98,7 @@ def start_tunneld() -> None:
     exe = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "spoofnow"]
     # The helper daemonizes itself (new session, own log), so the command returns at once.
     ADDRESSES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    cmd = shlex.join(exe + ["tunneld", str(TUNNELD_LOG), str(ADDRESSES_FILE), str(os.getpid())])
+    cmd = shlex.join(exe + ["tunneld", str(TUNNELD_LOG), str(ADDRESSES_FILE), str(os.getpid()), str(AWAKE_FILE)])
     script = ('do shell script "%s" with administrator privileges '
               'with prompt "SpoofNow needs your password to open a connection to your iPhone."'
               % cmd.replace("\\", "\\\\").replace('"', '\\"'))

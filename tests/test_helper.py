@@ -1,0 +1,51 @@
+"""The root helper's supervisor, with a fake pmset that records its arguments instead of changing the Mac."""
+import subprocess
+import sys
+import time
+
+from fastapi.testclient import TestClient
+
+from spoofnow import server
+from spoofnow.device import FakePhone
+from spoofnow.store import Store
+
+
+def test_supervisor_keeps_awake_on_request_and_restores_when_app_quits(tmp_path):
+    awake, calls = tmp_path / "awake", tmp_path / "calls"
+    awake.write_text("1")
+    fake_pmset = tmp_path / "pmset"
+    fake_pmset.write_text(f"#!/bin/sh\necho \"$@\" >> {calls}\n")
+    fake_pmset.chmod(0o755)
+    app = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"])
+    helper = subprocess.Popen([sys.executable, "-c", f"""
+import time
+from spoofnow.__main__ import _supervise
+_supervise({app.pid}, {str(awake)!r}, ({str(fake_pmset)!r},))
+time.sleep(30)
+"""])
+    time.sleep(1)
+    assert calls.read_text().split("\n")[0] == "-a disablesleep 1"
+    awake.write_text("0")
+    time.sleep(2.5)
+    assert calls.read_text().strip().split("\n")[-1] == "-a disablesleep 0"
+    awake.write_text("1")
+    time.sleep(2.5)
+    app.wait()
+    helper.wait(timeout=5)
+    assert calls.read_text().strip().split("\n")[-2:] == ["-a disablesleep 1", "-a disablesleep 0"]  # sleep back on exit
+
+
+def test_app_asks_for_lid_awake_only_while_spoofed(tmp_path, monkeypatch):
+    awake = tmp_path / "awake"
+    monkeypatch.setattr(server, "PhoneClass", FakePhone)
+    monkeypatch.setattr(server, "AWAKE_FILE", awake)
+    store = Store(tmp_path / "t.db")
+    store.update_settings({"lid_awake": "spoofed"})
+    with TestClient(server.create_app(store), client=("127.0.0.1", 50000)) as c:
+        assert awake.read_text() == "0"
+        c.post("/api/location", json={"lat": 1, "lon": 2})
+        assert awake.read_text() == "1"
+        c.post("/api/location/clear")
+        assert awake.read_text() == "0"
+        c.patch("/api/settings", json={"lid_awake": "open"})
+        assert awake.read_text() == "1"

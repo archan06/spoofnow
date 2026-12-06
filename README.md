@@ -42,6 +42,8 @@ On iOS 17.4 and later you can drop the cable. Connect over USB once, open Settin
 
 Your Mac stays awake while a location is active, so a route keeps going when the screen sleeps.
 
+Closing the lid still puts a Mac to sleep. To stop that, open Settings and set **Keep the Mac awake with the lid closed** to **Spoofing** (only while your location is changed) or **App open** (whenever SpoofNow runs). It asks for your Mac password once, uses macOS's `pmset disablesleep`, and turns sleep back on when SpoofNow quits. While it's on, a closed Mac stays fully awake and warm, so don't put it in a bag.
+
 ### Phone remote
 
 Control SpoofNow from your iPhone's browser instead of the Mac. In Settings, turn on **Control SpoofNow from your phone's browser** and scan the QR code with the iPhone camera. The link carries a secret key; anyone without it gets "403". The Mac still does the work, so it has to be on, awake and running SpoofNow, and the phone has to be on the same Wi-Fi (or on Tailscale, below). macOS may ask whether SpoofNow can accept incoming network connections: click **Allow**.

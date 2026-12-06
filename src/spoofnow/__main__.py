@@ -1,6 +1,6 @@
 """spoofnow            desktop window (pywebview) over the local API
 spoofnow serve      API only on 127.0.0.1:8765 (frontend dev server proxies to it)
-spoofnow tunneld LOG [ADDRESSES [APP_PID]]  the root tunnel helper, started through the macOS admin prompt"""
+spoofnow tunneld LOG [ADDRESSES [APP_PID [AWAKE_FILE]]]  the root tunnel helper, started through the macOS admin prompt"""
 
 import faulthandler
 import os
@@ -31,20 +31,42 @@ def _daemonize(log: str) -> None:
 REMOTE_PORT = 8766  # fixed, so a phone bookmark keeps working
 
 
-def _exit_with(pid: int) -> None:
-    """End the helper when the app that started it is gone (quit or crash). tunneld's own /shutdown signal
-    doesn't take effect in the daemonized helper, and the app can't kill a root process."""
+PMSET = ("/usr/bin/pmset",)
+
+
+def _supervise(pid: int, awake_file: str | None = None, pmset: tuple[str, ...] = PMSET) -> None:
+    """Runs beside tunneld as root: keeps the Mac awake with the lid closed while the app asks for it
+    (awake_file holds "1" or "0"), and ends the helper once the app that started it is gone (quit or crash),
+    putting sleep back first. tunneld's own /shutdown signal doesn't take effect in the daemonized helper."""
+    import subprocess
+
+    applied = None
+
+    def apply(on: bool) -> None:
+        nonlocal applied
+        if on != applied:
+            subprocess.run([*pmset, "-a", "disablesleep", "1" if on else "0"], capture_output=True)
+            applied = on
+
     def watch() -> None:
         while True:
-            time.sleep(2)
             try:
                 os.kill(pid, 0)
             except ProcessLookupError:
+                if applied:
+                    apply(False)
                 os._exit(0)  # the kernel closes the tunnels with the process
             except PermissionError:
                 pass  # still alive, owned by someone else
+            if awake_file:
+                try:
+                    with open(awake_file) as f:
+                        apply(f.read().strip() == "1")
+                except OSError:
+                    apply(False)
+            time.sleep(2)
 
-    threading.Thread(target=watch, daemon=True, name="exit-with-app").start()
+    threading.Thread(target=watch, daemon=True, name="supervise-app").start()
 
 
 def _serve(port: int, host: str = "127.0.0.1"):
@@ -65,7 +87,7 @@ def run() -> None:
 
             install(sys.argv[3])
         if len(sys.argv) > 4:
-            _exit_with(int(sys.argv[4]))
+            _supervise(int(sys.argv[4]), sys.argv[5] if len(sys.argv) > 5 else None)
         from pymobiledevice3.__main__ import main
 
         sys.argv = ["pymobiledevice3", "remote", "tunneld"]

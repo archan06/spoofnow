@@ -343,6 +343,12 @@ export function SettingsPanel({ settings, onChange, onWifi, onClose, canWifi }: 
       <Toggle checked={settings.restore_on_quit} onChange={(v) => onChange({ restore_on_quit: v })}>{copy.settings.restoreOnQuit}</Toggle>
       <Toggle checked={settings.auto_ready} onChange={(v) => onChange({ auto_ready: v })}>{copy.settings.autoReady}</Toggle>
       <div className="flex flex-col gap-1.5">
+        <span className="text-label text-ink-muted">{copy.settings.lidAwake}</span>
+        <SegmentedControl label={copy.settings.lidAwake} value={settings.lid_awake} onValueChange={(v) => onChange({ lid_awake: v })} fullWidth
+          options={[{ value: "off", label: copy.settings.lidOff }, { value: "spoofed", label: copy.settings.lidSpoofed }, { value: "open", label: copy.settings.lidOpen }]} />
+        <p className="text-small text-ink-muted">{copy.settings.lidHint}</p>
+      </div>
+      <div className="flex flex-col gap-1.5">
         <span className="text-label text-ink-muted">{copy.settings.units}</span>
         <SegmentedControl label={copy.settings.units} value={settings.units} onValueChange={(v) => onChange({ units: v })}
           options={[{ value: "kmh", label: copy.settings.kmh }, { value: "mph", label: copy.settings.mph }]} />
