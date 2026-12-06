@@ -1,6 +1,6 @@
 """spoofnow            desktop window (pywebview) over the local API
 spoofnow serve      API only on 127.0.0.1:8765 (frontend dev server proxies to it)
-spoofnow tunneld LOG [ADDRESSES]  the root tunnel helper, started through the macOS admin prompt"""
+spoofnow tunneld LOG [ADDRESSES [APP_PID]]  the root tunnel helper, started through the macOS admin prompt"""
 
 import faulthandler
 import os
@@ -31,6 +31,22 @@ def _daemonize(log: str) -> None:
 REMOTE_PORT = 8766  # fixed, so a phone bookmark keeps working
 
 
+def _exit_with(pid: int) -> None:
+    """End the helper when the app that started it is gone (quit or crash). tunneld's own /shutdown signal
+    doesn't take effect in the daemonized helper, and the app can't kill a root process."""
+    def watch() -> None:
+        while True:
+            time.sleep(2)
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                os._exit(0)  # the kernel closes the tunnels with the process
+            except PermissionError:
+                pass  # still alive, owned by someone else
+
+    threading.Thread(target=watch, daemon=True, name="exit-with-app").start()
+
+
 def _serve(port: int, host: str = "127.0.0.1"):
     import uvicorn
 
@@ -48,6 +64,8 @@ def run() -> None:
             from .remote_tunnel import install
 
             install(sys.argv[3])
+        if len(sys.argv) > 4:
+            _exit_with(int(sys.argv[4]))
         from pymobiledevice3.__main__ import main
 
         sys.argv = ["pymobiledevice3", "remote", "tunneld"]

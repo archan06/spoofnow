@@ -7,6 +7,7 @@ iOS < 17: developer DDI mount -> com.apple.dt.simulatelocation (persists without
 
 import asyncio
 import contextlib
+import os
 import shlex
 import subprocess
 import sys
@@ -96,7 +97,7 @@ def start_tunneld() -> None:
     exe = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "spoofnow"]
     # The helper daemonizes itself (new session, own log), so the command returns at once.
     ADDRESSES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    cmd = shlex.join(exe + ["tunneld", str(TUNNELD_LOG), str(ADDRESSES_FILE)])
+    cmd = shlex.join(exe + ["tunneld", str(TUNNELD_LOG), str(ADDRESSES_FILE), str(os.getpid())])
     script = ('do shell script "%s" with administrator privileges '
               'with prompt "SpoofNow needs your password to open a connection to your iPhone."'
               % cmd.replace("\\", "\\\\").replace('"', '\\"'))
