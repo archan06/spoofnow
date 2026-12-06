@@ -1,22 +1,28 @@
-import { useEffect, useRef } from "react"
-import * as maplibregl from "maplibre-gl"
+import { useEffect, useRef, useState } from "react"
+import type * as maplibregl from "maplibre-gl"
 import "maplibre-gl/dist/maplibre-gl.css"
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url"
-import mapboxgl from "mapbox-gl"
 import "mapbox-gl/dist/mapbox-gl.css"
 import type { Feature } from "geojson"
 import type { LngLat, Spot } from "@/api"
 import { applyPalette, buildStyle, palettes, recolorMapbox } from "@/mapStyle"
 import { copy } from "@/copy"
 
-// Vite emits the worker as an asset only when it is imported explicitly
-maplibregl.setWorkerUrl(workerUrl)
-
 // Mapbox when a token is set at build time (frontend/.env.local: VITE_MAPBOX_TOKEN=pk...), else MapLibre + OpenFreeMap.
-// The two share the API this file uses, so one code path drives either.
+// The two share the API this file uses, so one code path drives either. Only one may load: MapLibre tags the
+// built-in Set/Error classes for its worker serializer, which then breaks Mapbox's ("reading 'omit'").
 const MAPBOX_TOKEN = import.meta.env.VITE_MAPBOX_TOKEN as string | undefined
-if (MAPBOX_TOKEN) mapboxgl.accessToken = MAPBOX_TOKEN
-const gl = (MAPBOX_TOKEN ? mapboxgl : maplibregl) as unknown as typeof maplibregl
+type GL = typeof maplibregl
+async function loadGL(): Promise<GL> {
+  if (MAPBOX_TOKEN) {
+    const mapboxgl = (await import("mapbox-gl")).default
+    mapboxgl.accessToken = MAPBOX_TOKEN
+    return mapboxgl as unknown as GL
+  }
+  const maplibre = await import("maplibre-gl")
+  maplibre.setWorkerUrl(workerUrl)  // Vite emits the worker as an asset only when it is imported explicitly
+  return maplibre
+}
 
 /** Targeting reticle: four corner brackets round a dot. Solid = simulated, dashed = picked but not sent. */
 const reticle = (color: string, dashed = false) =>
@@ -64,9 +70,16 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
   const simMarker = useRef<maplibregl.Marker | null>(null)
   const selMarker = useRef<maplibregl.Marker | null>(null)
   const stopMarkers = useRef<maplibregl.Marker[]>([])
+  const glRef = useRef<GL | null>(null)
+  const [mapReady, setMapReady] = useState(false)  // the effects below re-run once the library has loaded
 
   // create the map once
   useEffect(() => {
+    let cancelled = false
+    let cleanup = () => {}
+    loadGL().then((gl) => {
+    if (cancelled) return
+    glRef.current = gl
     const map = new gl.Map({
       container: box.current!,
       style: MAPBOX_TOKEN ? ("mapbox://styles/mapbox/dark-v11" as any) : buildStyle(palettes[theme]),
@@ -101,7 +114,10 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
     mapRef.current = map
     const resize = new ResizeObserver(() => map.resize())
     resize.observe(box.current!)
-    return () => { resize.disconnect(); map.remove() }
+    cleanup = () => { resize.disconnect(); map.remove() }
+    setMapReady(true)
+    })
+    return () => { cancelled = true; cleanup() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -114,7 +130,7 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
       map.setPaintProperty("sn-route", "line-color", routePlaying ? getComputedStyle(document.documentElement).getPropertyValue("--overprint").trim() : palettes[theme].label)
       map.setPaintProperty("sn-arc", "line-color", getComputedStyle(document.documentElement).getPropertyValue("--overprint").trim())
     })
-  }, [theme, routePlaying])
+  }, [theme, routePlaying, mapReady])
 
   // a moving pin has left the arc behind
   useEffect(() => {
@@ -134,7 +150,7 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
       m.remove()
       ready.current?.then(() => (map.getSource("arc") as maplibregl.GeoJSONSource | undefined)?.setData(EMPTY))
     }
-  }, [simulated])
+  }, [simulated, mapReady])
 
   useEffect(() => {
     const m = selMarker.current, map = mapRef.current
@@ -142,22 +158,22 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
     const same = selected && simulated && Math.abs(selected.lat - simulated.lat) < 1e-7 && Math.abs(selected.lon - simulated.lon) < 1e-7
     if (selected && !same) m.setLngLat(ll(selected)).addTo(map)
     else m.remove()
-  }, [selected, simulated])
+  }, [selected, simulated, mapReady])
 
   useEffect(() => {
     if (focus) mapRef.current?.flyTo({ center: focus.center, zoom: Math.max(mapRef.current.getZoom(), 14), duration: reduced() ? 0 : 700 })
-  }, [focus])
+  }, [focus, mapReady])
 
   // route line + lettered stops
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
     ready.current?.then(() => (map.getSource("route") as maplibregl.GeoJSONSource).setData(routeLine ? line(routeLine) : EMPTY))
-  }, [routeLine])
+  }, [routeLine, mapReady])
 
   useEffect(() => {
-    const map = mapRef.current
-    if (!map) return
+    const map = mapRef.current, gl = glRef.current
+    if (!map || !gl) return
     stopMarkers.current.forEach((m) => m.remove())
     stopMarkers.current = stops.map((s, i) => {
       const el = document.createElement("div")
@@ -165,7 +181,7 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
       el.textContent = String.fromCharCode(65 + (i % 26))
       return new gl.Marker({ element: el }).setLngLat(ll(s)).addTo(map)
     })
-  }, [stops])
+  }, [stops, mapReady])
 
   // the change-location moment: fly, draw the arc from the last spot, drop the pin, ripple
   useEffect(() => {
