@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><rect x="64" y="64" width="896" height="896" rx="200" fill="#05080A"/><g stroke="#0D2117" stroke-width="2"><path d="M64 288H960M64 512H960M64 736H960M288 64V960M512 64V960M736 64V960"/></g>
+<defs>
+<g id="p"><g transform="translate(512 400) scale(5.4)"><path d="M0,96 C-10,76 -40,46 -40,0 A40,40 0 1 1 40,0 C40,46 10,76 0,96 Z"/><circle r="15" fill="#05080A"/></g></g>
+<clipPath id="k"><rect y="0" width="1024" height="330"/><rect y="372" width="1024" height="196"/><rect y="604" width="1024" height="420"/></clipPath>
+<clipPath id="s1"><rect y="330" width="1024" height="42"/></clipPath>
+<clipPath id="s2"><rect y="568" width="1024" height="36"/></clipPath>
+</defs>
+<g fill="#5CE1FF" opacity=".45" transform="translate(-34 0)"><use href="#p"/></g>
+<g fill="#3DFF8F"><use href="#p" clip-path="url(#k)"/><use href="#p" clip-path="url(#s1)" transform="translate(54 0)"/><use href="#p" clip-path="url(#s2)" transform="translate(-40 0)"/></g>
+</svg>
