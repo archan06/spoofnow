@@ -1,0 +1,236 @@
+"""Device layer: find the iPhone, get it ready, and set or clear its simulated location.
+
+iOS 17+: Developer Mode -> tunneld (root) -> personalized DDI mount -> DVT LocationSimulation.
+         The simulated location lasts only while the DVT session is open, so Phone keeps it open.
+iOS < 17: developer DDI mount -> com.apple.dt.simulatelocation (persists without a session).
+"""
+
+import asyncio
+import contextlib
+import shlex
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+from packaging.version import Version
+from pymobiledevice3 import exceptions as x
+from pymobiledevice3 import usbmux
+from pymobiledevice3.lockdown import create_using_usbmux
+from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
+from pymobiledevice3.services.dvt.instruments.location_simulation import LocationSimulation
+from pymobiledevice3.services.mobile_image_mounter import auto_mount
+from pymobiledevice3.services.simulate_location import DtSimulateLocation
+from pymobiledevice3.tunneld.api import (
+    TUNNELD_DEFAULT_ADDRESS,
+    get_tunneld_device_by_udid,
+    get_tunneld_devices,
+    get_tunneld_tunnels,
+)
+
+TUNNELD_URL = "http://%s:%d" % TUNNELD_DEFAULT_ADDRESS
+TUNNELD_LOG = Path.home() / "Library/Logs/Phantom/tunneld.log"
+
+
+class DeviceError(Exception):
+    """A device failure with a stable code (the UI maps it to copy) and a plain message with the fix."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+# (exception types, code, message). First match wins, so subclasses go before their parents.
+_ERRORS = [
+    ((x.NoDeviceConnectedError, x.DeviceNotFoundError), "no_device",
+     "No iPhone found. Connect it with a USB cable and unlock it."),
+    ((x.PasscodeRequiredError,), "locked", "iPhone is locked. Unlock it to continue."),
+    ((x.UserDeniedPairingError,), "pairing_denied",
+     "Pairing was declined. Unplug the iPhone, plug it back in and tap Trust."),
+    ((x.NotTrustedError, x.PairingDialogResponsePendingError, x.NotPairedError, x.PairingError), "not_trusted",
+     "Tap Trust on your iPhone and enter its passcode, then try again."),
+    ((x.DeveloperModeIsNotEnabledError, x.DeveloperModeError), "developer_mode_off",
+     "Developer Mode is off. Turn it on in Settings > Privacy & Security > Developer Mode, then restart your iPhone."),
+    ((x.DeveloperDiskImageNotFoundError,), "no_disk_image",
+     "No developer image found for this iOS version. Check your internet connection and try again."),
+    ((x.TunneldConnectionError,), "tunnel_down",
+     "The device tunnel isn't running. Connect again and enter your Mac password when asked."),
+    ((x.ConnectionFailedToUsbmuxdError,), "usbmuxd_down",
+     "The Mac can't see USB devices right now. Reconnect the cable, or restart the Mac if that doesn't help."),
+    ((x.ConnectionTerminatedError, x.ChannelClosedError, x.ConnectionFailedError, ConnectionError, OSError),
+     "connection_lost", "Lost the connection to the iPhone. Check the cable or Wi-Fi, then try again."),
+]
+
+
+def explain(e: BaseException) -> DeviceError:
+    """Turn any device-side exception into a DeviceError with a fix."""
+    if isinstance(e, DeviceError):
+        return e
+    for types, code, message in _ERRORS:
+        if isinstance(e, types):
+            return DeviceError(code, message)
+    return DeviceError("unknown", f"Something went wrong talking to the iPhone ({type(e).__name__}: {e}).")
+
+
+# ---- tunneld (root) ---------------------------------------------------------------------------
+
+async def tunneld_running() -> bool:
+    try:
+        await get_tunneld_tunnels()
+        return True
+    except x.TunneldConnectionError:
+        return False
+
+
+def start_tunneld() -> None:
+    """Start tunneld as root via the macOS admin prompt. Returns once it was launched."""
+    TUNNELD_LOG.parent.mkdir(parents=True, exist_ok=True)
+    # shortcut: uses this Python's pymobiledevice3; the packaging stage swaps in the bundled binary.
+    cmd = (f"nohup {shlex.quote(sys.executable)} -m pymobiledevice3 remote tunneld "
+           f">{shlex.quote(str(TUNNELD_LOG))} 2>&1 &")
+    script = ('do shell script "%s" with administrator privileges '
+              'with prompt "Phantom needs your password to open a connection to your iPhone."'
+              % cmd.replace("\\", "\\\\").replace('"', '\\"'))
+    r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+    if r.returncode != 0:
+        if "-128" in r.stderr:  # user pressed Cancel
+            raise DeviceError("tunnel_cancelled", "Connecting needs your Mac password. Connect again to retry.")
+        raise DeviceError("tunnel_failed", f"Couldn't start the device tunnel: {r.stderr.strip()}")
+
+
+def stop_tunneld() -> None:
+    with contextlib.suppress(OSError):
+        urllib.request.urlopen(TUNNELD_URL + "/shutdown", timeout=3).close()
+
+
+async def _tunnel_rsd(udid: str, wait: float):
+    """The RSD for this device from tunneld, polling while tunneld brings the tunnel up."""
+    deadline = asyncio.get_running_loop().time() + wait
+    while True:
+        with contextlib.suppress(x.TunneldConnectionError):
+            rsd = await get_tunneld_device_by_udid(udid)
+            if rsd is None:  # Wi-Fi tunnels are keyed by pairing id, not UDID
+                rsds = await get_tunneld_devices()
+                rsd = next((r for r in rsds if r.udid == udid), None)
+                for r in rsds:
+                    if r is not rsd:
+                        await r.close()
+            if rsd is not None:
+                return rsd
+        if asyncio.get_running_loop().time() > deadline:
+            raise DeviceError("tunnel_timeout",
+                              "The tunnel to your iPhone didn't open. Unlock the iPhone, keep it connected, "
+                              "then connect again.")
+        await asyncio.sleep(1)
+
+
+# ---- the phone --------------------------------------------------------------------------------
+
+class Phone:
+    def __init__(self):
+        self.lockdown = None
+        self.rsd = None
+        self.info: dict = {}
+        self.started_tunneld = False
+        self._session: contextlib.AsyncExitStack | None = None
+        self._sim: LocationSimulation | None = None
+
+    @property
+    def modern(self) -> bool:
+        return Version(self.info["ios"]) >= Version("17.0")
+
+    async def connect(self, udid: str | None = None) -> dict:
+        """Find a paired device (USB preferred) and read its name, iOS version and link."""
+        try:
+            devices = await usbmux.list_devices()
+            devices = [d for d in devices if udid is None or d.serial == udid]
+            if not devices:
+                raise x.NoDeviceConnectedError()
+            dev = sorted(devices, key=lambda d: not d.is_usb)[0]
+            self.lockdown = await create_using_usbmux(serial=dev.serial, connection_type=dev.connection_type)
+            v = self.lockdown.all_values
+            self.info = {
+                "udid": dev.serial,
+                "name": v.get("DeviceName", "iPhone"),
+                "model": v.get("ProductType"),
+                "ios": self.lockdown.product_version,
+                "connection": "usb" if dev.is_usb else "wifi",
+            }
+            return self.info
+        except Exception as e:
+            raise explain(e) from e
+
+    async def prepare(self, tunnel_wait: float = 30) -> None:
+        """Developer Mode check, tunnel (iOS 17+) and developer image mount."""
+        try:
+            if self.lockdown.has_developer_mode and not await self.lockdown.get_developer_mode_status():
+                raise x.DeveloperModeIsNotEnabledError()
+            if self.modern:
+                if not await tunneld_running():
+                    await asyncio.to_thread(start_tunneld)
+                    self.started_tunneld = True
+                self.rsd = await _tunnel_rsd(self.info["udid"], tunnel_wait)
+            with contextlib.suppress(x.AlreadyMountedError):
+                await auto_mount(self.rsd or self.lockdown)
+        except Exception as e:
+            raise explain(e) from e
+
+    async def enable_wifi(self) -> None:
+        """Let the phone connect over Wi-Fi later (needs one USB pairing first; tunnel needs iOS 17.4+)."""
+        try:
+            await self.lockdown.set_enable_wifi_connections(True)
+        except Exception as e:
+            raise explain(e) from e
+
+    async def _open_sim(self) -> LocationSimulation:
+        if self._sim is None:
+            stack = contextlib.AsyncExitStack()
+            try:
+                dvt = await stack.enter_async_context(DvtProvider(self.rsd))
+                self._sim = await stack.enter_async_context(LocationSimulation(dvt))
+            except BaseException:
+                await stack.aclose()
+                raise
+            self._session = stack
+        return self._sim
+
+    async def _close_sim(self) -> None:
+        stack, self._session, self._sim = self._session, None, None
+        if stack:
+            with contextlib.suppress(Exception):
+                await stack.aclose()
+
+    async def set_location(self, lat: float, lon: float) -> None:
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise DeviceError("bad_coordinates", "Those coordinates are out of range.")
+        try:
+            if not self.modern:
+                await DtSimulateLocation(self.lockdown).set(lat, lon)
+                return
+            try:
+                await (await self._open_sim()).set(lat, lon)
+            except (x.ConnectionTerminatedError, x.ChannelClosedError, ConnectionError):
+                await self._close_sim()  # session dropped (sleep, cable wiggle): reopen once
+                await (await self._open_sim()).set(lat, lon)
+        except Exception as e:
+            raise explain(e) from e
+
+    async def clear_location(self) -> None:
+        try:
+            if not self.modern:
+                await DtSimulateLocation(self.lockdown).clear()
+                return
+            await (await self._open_sim()).clear()
+            await asyncio.sleep(0.3)  # stopLocationSimulation expects no reply; let it reach the phone
+            await self._close_sim()
+        except Exception as e:
+            raise explain(e) from e
+
+    async def close(self) -> None:
+        await self._close_sim()
+        for c in (self.rsd, self.lockdown):
+            if c is not None:
+                with contextlib.suppress(Exception):
+                    await c.close()
+        self.rsd = self.lockdown = None
