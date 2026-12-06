@@ -30,6 +30,32 @@ const reticle = (color: string, dashed = false) =>
   `<path d="M-15 -7V-15H-7M7 -15H15V-7M15 7V15H7M-7 15H-15V7"/><circle r="8" stroke-width="1" opacity=".6"/></g>` +
   `<circle r="3" fill="${color}"/></svg>`
 
+/** Mapbox 3D: terrain, extruded buildings and a starfield sky (the "sn-" prefix keeps recolorMapbox off them). */
+function add3D(map: maplibregl.Map, theme: "dark" | "light") {
+  const m = map as any
+  m.addSource("sn-dem", { type: "raster-dem", url: "mapbox://mapbox.mapbox-terrain-dem-v1", tileSize: 512, maxzoom: 14 })
+  m.setTerrain({ source: "sn-dem", exaggeration: 1.3 })
+  const firstLabel = m.getStyle().layers.find((l: any) => l.type === "symbol" && l.layout?.["text-field"])?.id
+  m.addLayer({
+    id: "sn-buildings-3d", type: "fill-extrusion", source: "composite", "source-layer": "building",
+    filter: ["==", ["get", "extrude"], "true"], minzoom: 13,
+    paint: {
+      "fill-extrusion-height": ["get", "height"], "fill-extrusion-base": ["get", "min_height"],
+      "fill-extrusion-opacity": 0.85, "fill-extrusion-vertical-gradient": true,
+    },
+  }, firstLabel)
+  style3D(map, theme)
+}
+
+function style3D(map: maplibregl.Map, theme: "dark" | "light") {
+  const m = map as any
+  const dark = theme === "dark"
+  if (m.getLayer("sn-buildings-3d")) m.setPaintProperty("sn-buildings-3d", "fill-extrusion-color", dark ? "#0F2A1E" : "#D3E4D9")
+  m.setFog(dark
+    ? { color: "#05080A", "high-color": "#0A2418", "horizon-blend": 0.08, "space-color": "#020405", "star-intensity": 0.6 }
+    : { color: "#EEF5F0", "high-color": "#C9DED2", "horizon-blend": 0.1, "space-color": "#E6EFE9", "star-intensity": 0 })
+}
+
 export interface Arrival { from: LngLat | null; to: LngLat; key: number }
 
 interface Props {
@@ -84,16 +110,21 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
       container: box.current!,
       style: MAPBOX_TOKEN ? ("mapbox://styles/mapbox/dark-v11" as any) : buildStyle(palettes[theme]),
       center: [-73.9855, 40.758],
-      zoom: 12,
+      zoom: 15,
+      pitch: 55,  // 3D by default; the compass button resets to flat top-down
+      bearing: -17,
       attributionControl: false,
     })
     map.addControl(new gl.AttributionControl({ compact: true, customAttribution: MAPBOX_TOKEN ? undefined : "© OpenMapTiles © OpenStreetMap contributors" }), "bottom-right")
-    map.addControl(new gl.NavigationControl({ showCompass: false }), "bottom-right")
+    map.addControl(new gl.NavigationControl({ visualizePitch: true }), "bottom-right")
     map.getCanvas().setAttribute("aria-label", copy.map.label)
     map.on("click", (e) => pick.current([e.lngLat.lng, e.lngLat.lat]))
     ready.current = new Promise((resolve) =>
       map.on("load", () => {
-        if (MAPBOX_TOKEN) recolorMapbox(map, palettes[theme])
+        if (MAPBOX_TOKEN) {
+          recolorMapbox(map, palettes[theme])
+          add3D(map, theme)
+        }
         map.addSource("route", { type: "geojson", data: EMPTY })
         map.addSource("arc", { type: "geojson", data: EMPTY })
         map.addLayer({ id: "sn-route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#5E9C7C", "line-width": 2.5, "line-dasharray": [2, 1.5] } })
@@ -125,8 +156,10 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
     const map = mapRef.current
     ready.current?.then(() => {
       if (!map) return
-      if (MAPBOX_TOKEN) recolorMapbox(map, palettes[theme])
-      else applyPalette(map, palettes[theme])
+      if (MAPBOX_TOKEN) {
+        recolorMapbox(map, palettes[theme])
+        style3D(map, theme)
+      } else applyPalette(map, palettes[theme])
       map.setPaintProperty("sn-route", "line-color", routePlaying ? getComputedStyle(document.documentElement).getPropertyValue("--overprint").trim() : palettes[theme].label)
       map.setPaintProperty("sn-arc", "line-color", getComputedStyle(document.documentElement).getPropertyValue("--overprint").trim())
     })

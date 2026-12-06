@@ -1,7 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 120">
-  <style>text{font-family:'JetBrains Mono',Barlow,sans-serif;font-weight:700;font-size:64px;fill:#C6F6D9}</style>
-  <g transform="translate(30,66) scale(.36)"><path d="M0,96 C-10,76 -40,46 -40,0 A40,40 0 1 1 40,0 C40,46 10,76 0,96 Z" fill="none" stroke="#C6F6D9" stroke-width="9"/><circle r="13" fill="#C6F6D9"/></g>
-  <path d="M30,101 Q42,76 76,78" fill="none" stroke="#3DFF8F" stroke-width="3" stroke-linecap="round" stroke-dasharray="0.5 7"/>
-  <g transform="translate(76,30) scale(.5)"><path d="M0,96 C-10,76 -40,46 -40,0 A40,40 0 1 1 40,0 C40,46 10,76 0,96 Z" fill="#3DFF8F"/><circle r="15" fill="#05080A"/></g>
-  <text x="128" y="82">Spoof<tspan fill="#3DFF8F">Now</tspan></text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 120">
+  <style>text{font-family:'JetBrains Mono',ui-monospace,monospace;font-weight:700;font-size:56px;fill:#C6F6D9}</style>
+  <svg x="8" y="8" width="104" height="104" viewBox="172 172 680 680"><g fill="none" stroke="#2C8A5E" stroke-width="18"><circle cx="512" cy="512" r="320"/><ellipse cx="512" cy="512" rx="130" ry="320"/><path d="M192 512H832M226 372H798M226 652H798"/></g><g stroke="#3DFF8F" stroke-width="36" fill="none"><path d="M566 322V268H630M714 268H778V322M778 458V512H714M630 512H566V458"/></g><circle cx="672" cy="390" r="40" fill="#3DFF8F"/></svg>
+  <text x="132" y="78">Spoof<tspan fill="#3DFF8F">Now</tspan></text>
 </svg>

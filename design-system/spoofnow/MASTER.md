@@ -116,5 +116,5 @@ Below 760 px wide the sidebar becomes a bottom sheet over the map; the search st
 - `prefers-reduced-motion`: jump instead of flying, no arc animation, no rings; toasts fade.
 
 ## Logo
-Two pins: a hollow chart-ink pin (where you are) and a solid magenta pin (where your phone says you are), joined by a
+**Logo (rev 2):** wireframe globe with a phosphor reticle locked onto one spot (concept 5 in `brand/concepts/`).
 dashed arc. App icon: the same mark on Deep sounding with faint contour lines.
