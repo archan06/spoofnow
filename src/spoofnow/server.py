@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, ValidationError
 from pymobiledevice3 import usbmux
 
 from . import geo
-from .device import DeviceError, FakePhone, Phone, explain, stop_tunneld
+from .device import DeviceError, FakePhone, Phone, explain, stop_tunneld, tunnel_udids
 from .store import DATA_DIR, Store
 
 USER_AGENT = "SpoofNow/0.1 (personal desktop app)"
@@ -103,13 +103,13 @@ class App:
         while True:
             with contextlib.suppress(Exception):
                 devices = await usbmux.list_devices()
-                serials = {d.serial for d in devices}
+                usb = {d.serial for d in devices if d.is_usb}
+                serials = {d.serial for d in devices} | await tunnel_udids()  # Wi-Fi phones show up only in tunneld
                 udid = self.phone and self.phone.info.get("udid")
                 if self.phone and udid not in serials and not self.route_task:
                     await self.drop_phone()
                 elif self.phone and udid in serials:
-                    usb_now = any(d.serial == udid and d.is_usb for d in devices)
-                    if usb_now != (self.phone.info.get("connection") == "usb"):
+                    if (udid in usb) != (self.phone.info.get("connection") == "usb"):
                         await self.switch_link()
                 elif not self.phone and serials:
                     async with self.lock:

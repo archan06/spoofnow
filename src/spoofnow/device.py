@@ -129,6 +129,27 @@ async def _tunnel_rsd(udid: str, wait: float):
         await asyncio.sleep(1)
 
 
+async def tunnel_udids() -> set[str]:
+    """Devices tunneld has a tunnel to, including Wi-Fi ones that usbmuxd doesn't list."""
+    try:
+        return set(await get_tunneld_tunnels())
+    except x.TunneldConnectionError:
+        return set()
+
+
+async def wifi_rsd(udid: str | None):
+    """An RSD for the device from tunneld (any device when udid is None), or None."""
+    try:
+        rsds = await get_tunneld_devices()
+    except x.TunneldConnectionError:
+        return None
+    pick = next((r for r in rsds if udid in (None, r.udid)), None)
+    for r in rsds:
+        if r is not pick:
+            await r.close()
+    return pick
+
+
 # ---- the phone --------------------------------------------------------------------------------
 
 class Phone:
@@ -150,7 +171,15 @@ class Phone:
             devices = await usbmux.list_devices()
             devices = [d for d in devices if udid is None or d.serial == udid]
             if not devices:
-                raise x.NoDeviceConnectedError()
+                # Not on USB and not in usbmuxd's list: tunneld may still reach it over Wi-Fi (iOS 17.4+).
+                # The tunnel's RSD answers lockdown queries too, so it stands in for the lockdown client.
+                rsd = await wifi_rsd(udid)
+                if rsd is None:
+                    raise x.NoDeviceConnectedError()
+                self.rsd = self.lockdown = rsd
+                self.info = {"udid": rsd.udid, "name": await rsd.get_value(key="DeviceName") or "iPhone",
+                             "model": rsd.product_type, "ios": rsd.product_version, "connection": "wifi"}
+                return self.info
             dev = sorted(devices, key=lambda d: not d.is_usb)[0]
             self.lockdown = await create_using_usbmux(serial=dev.serial, connection_type=dev.connection_type)
             v = self.lockdown.all_values
@@ -172,7 +201,7 @@ class Phone:
                 with contextlib.suppress(Exception):  # makes the Developer Mode switch appear in Settings
                     await AmfiService(self.lockdown).reveal_developer_mode_option_in_ui()
                 raise x.DeveloperModeIsNotEnabledError()
-            if self.modern:
+            if self.modern and self.rsd is None:
                 if not await tunneld_running():
                     await asyncio.to_thread(start_tunneld)
                     self.started_tunneld = True
@@ -196,7 +225,7 @@ class Phone:
         udid = self.info["udid"]
         await self.close()
         await self.connect(udid)
-        if self.modern:
+        if self.modern and self.rsd is None:
             self.rsd = await _tunnel_rsd(udid, tunnel_wait)
         return self.info
 
