@@ -190,6 +190,16 @@ class Phone:
         except Exception as e:
             raise explain(e) from e
 
+    async def reconnect(self, tunnel_wait: float = 30) -> dict:
+        """Reopen everything over whichever link is up now (USB or Wi-Fi). tunneld is already running as root
+        and opens the Wi-Fi tunnel itself when the cable goes, so this never asks for the password."""
+        udid = self.info["udid"]
+        await self.close()
+        await self.connect(udid)
+        if self.modern:
+            self.rsd = await _tunnel_rsd(udid, tunnel_wait)
+        return self.info
+
     async def enable_wifi(self) -> None:
         """Let the phone connect over Wi-Fi later (needs one USB pairing first; tunnel needs iOS 17.4+)."""
         try:
@@ -224,8 +234,8 @@ class Phone:
                 return
             try:
                 await (await self._open_sim()).set(lat, lon)
-            except (x.ConnectionTerminatedError, x.ChannelClosedError, ConnectionError):
-                await self._close_sim()  # session dropped (sleep, cable wiggle): reopen once
+            except (x.ConnectionTerminatedError, x.ChannelClosedError, ConnectionError, EOFError, OSError):
+                await self.reconnect()  # session dropped (cable pulled, sleep): take the current link and retry once
                 await (await self._open_sim()).set(lat, lon)
         except Exception as e:
             raise explain(e) from e

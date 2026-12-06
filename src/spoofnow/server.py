@@ -102,9 +102,15 @@ class App:
             return await self.broadcast()
         while True:
             with contextlib.suppress(Exception):
-                serials = {d.serial for d in await usbmux.list_devices()}
-                if self.phone and self.phone.info.get("udid") not in serials and not self.route_task:
+                devices = await usbmux.list_devices()
+                serials = {d.serial for d in devices}
+                udid = self.phone and self.phone.info.get("udid")
+                if self.phone and udid not in serials and not self.route_task:
                     await self.drop_phone()
+                elif self.phone and udid in serials:
+                    usb_now = any(d.serial == udid and d.is_usb for d in devices)
+                    if usb_now != (self.phone.info.get("connection") == "usb"):
+                        await self.switch_link()
                 elif not self.phone and serials:
                     async with self.lock:
                         phone = Phone()
@@ -116,6 +122,24 @@ class App:
                             self.fail(e)
                     await self.broadcast()
             await asyncio.sleep(3)
+
+    async def switch_link(self):
+        """The cable went in or out: reconnect over the link that is up now. On iOS 17+ the old session's end
+        put the phone back at its real location, so set the simulated one again (a route re-sets it next tick)."""
+        async with self.lock:
+            try:
+                if self.phase == "ready":
+                    await self.phone.reconnect()
+                    if self.location and not self.route_task:
+                        await self.phone.set_location(self.location["lat"], self.location["lon"])
+                else:
+                    await self.phone.close()
+                    await self.phone.connect(self.phone.info["udid"])
+                self.error = None
+            except Exception as e:
+                self.fail(e)
+                await self.drop_phone()  # the watcher finds it again on its next pass
+        await self.broadcast()
 
     async def drop_phone(self):
         if self.phone:
