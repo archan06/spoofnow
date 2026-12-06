@@ -105,6 +105,7 @@ export const copy = {
   settings: {
     title: "Settings",
     restoreOnQuit: "Restore real location when SpoofNow quits",
+    autoReady: "Get my iPhone ready as soon as it's connected",
     units: "Speed units",
     kmh: "km/h",
     mph: "mph",

@@ -341,6 +341,7 @@ export function SettingsPanel({ settings, onChange, onWifi, onClose, canWifi }: 
     <div className="flex flex-col gap-4">
       <h2 className="font-heading text-title font-semibold">{copy.settings.title}</h2>
       <Toggle checked={settings.restore_on_quit} onChange={(v) => onChange({ restore_on_quit: v })}>{copy.settings.restoreOnQuit}</Toggle>
+      <Toggle checked={settings.auto_ready} onChange={(v) => onChange({ auto_ready: v })}>{copy.settings.autoReady}</Toggle>
       <div className="flex flex-col gap-1.5">
         <span className="text-label text-ink-muted">{copy.settings.units}</span>
         <SegmentedControl label={copy.settings.units} value={settings.units} onValueChange={(v) => onChange({ units: v })}

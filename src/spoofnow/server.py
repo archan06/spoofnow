@@ -27,6 +27,10 @@ from .store import DATA_DIR, Store
 USER_AGENT = "SpoofNow/0.1 (personal desktop app)"
 OSRM = {"walk": "routed-foot", "cycle": "routed-bike", "drive": "routed-car"}
 DEFAULT_SPEED = {"walk": 5.0, "cycle": 15.0, "drive": 50.0}
+# Failures that need the user (cancelled password, Developer Mode, declined Trust): no automatic retry until
+# the phone is unplugged and plugged back in. Everything else (locked, timeout) retries every AUTO_RETRY seconds.
+NO_AUTO_RETRY = {"tunnel_cancelled", "tunnel_failed", "developer_mode_off", "pairing_denied"}
+AUTO_RETRY = 15
 PhoneClass = FakePhone if os.environ.get("SPOOFNOW_FAKE_DEVICE") else Phone
 FRONTEND = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])) / "frontend" / "dist"
 
@@ -75,6 +79,8 @@ class App:
         self.route_task: asyncio.Task | None = None
         self.resume = asyncio.Event()
         self.caffeinate: subprocess.Popen | None = None
+        self.auto_task: asyncio.Task | None = None
+        self.auto_next = 0.0
 
     def state(self):
         return {
@@ -104,6 +110,7 @@ class App:
         if PhoneClass is FakePhone:
             self.phone, self.phase = FakePhone(), "found"
             await self.phone.connect()
+            self.maybe_auto_ready()
             return await self.broadcast()
         while True:
             with contextlib.suppress(Exception):
@@ -127,6 +134,7 @@ class App:
                             await phone.close()
                             self.fail(e)
                     await self.broadcast()
+                self.maybe_auto_ready()
             await asyncio.sleep(3)
 
     def write_addresses(self):
@@ -159,10 +167,33 @@ class App:
                 await self.drop_phone()  # the watcher finds it again on its next pass
         await self.broadcast()
 
+    def maybe_auto_ready(self):
+        """Get a newly seen phone ready without a click (may show the password prompt on iOS 17+)."""
+        if self.phase != "found" or not self.store.settings()["auto_ready"]:
+            return
+        if (self.auto_task and not self.auto_task.done()) or time.monotonic() < self.auto_next:
+            return
+        if self.error and self.error["code"] in NO_AUTO_RETRY:
+            return
+        self.auto_next = time.monotonic() + AUTO_RETRY
+        self.auto_task = asyncio.create_task(self._auto_ready())
+
+    async def _auto_ready(self):
+        async with self.lock:
+            if self.phase != "found":
+                return
+            try:
+                await self.ensure_ready()
+                self.error = None
+            except Exception as e:
+                self.fail(e)
+        await self.broadcast()
+
     async def drop_phone(self):
         if self.phone:
             await self.phone.close()
         self.phone, self.phase, self.location = None, "disconnected", None
+        self.auto_next = 0.0  # plugging back in tries again straight away
         self.caffeinate_off()
         await self.broadcast()
 
