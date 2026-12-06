@@ -135,6 +135,7 @@ export const copy = {
     tunnel_cancelled: "Connecting needs your Mac password. Try again to enter it.",
     tunnel_failed: "Couldn't open a connection to your iPhone. Quit SpoofNow and open it again.",
     tunnel_timeout: "Your iPhone didn't answer. Unlock it, keep it connected, then try again.",
+    mount_timeout: "Your iPhone didn't finish setting up its developer tools. Unlock it, unplug and replug the cable, then try again.",
     usbmuxd_down: "Your Mac can't see USB devices right now. Reconnect the cable, or restart the Mac.",
     connection_lost: "Lost the connection to your iPhone. Check the cable or Wi-Fi, then try again.",
     bad_coordinates: "Those coordinates are out of range. Latitude goes from -90 to 90, longitude from -180 to 180.",

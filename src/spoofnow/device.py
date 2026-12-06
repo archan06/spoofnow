@@ -30,6 +30,8 @@ from pymobiledevice3.tunneld.api import (
 )
 
 TUNNELD_URL = "http://%s:%d" % TUNNELD_DEFAULT_ADDRESS
+DVT_SERVICE = "com.apple.instruments.dtservicehub"
+MOUNT_TIMEOUT = 120  # seconds; the first mount downloads ~17 MB
 TUNNELD_LOG = Path.home() / "Library/Logs/SpoofNow/tunneld.log"
 
 
@@ -175,8 +177,16 @@ class Phone:
                     await asyncio.to_thread(start_tunneld)
                     self.started_tunneld = True
                 self.rsd = await _tunnel_rsd(self.info["udid"], tunnel_wait)
-            with contextlib.suppress(x.AlreadyMountedError):
-                await auto_mount(self.rsd or self.lockdown)
+            # The instruments hub is only offered once a developer image is mounted. Skipping the mount then
+            # matters: on iOS 27 the image mounter's "can mount?" query never answers while one is mounted.
+            if not (self.rsd and DVT_SERVICE in self.rsd.peer_info.get("Services", {})):
+                try:
+                    await asyncio.wait_for(auto_mount(self.rsd or self.lockdown), MOUNT_TIMEOUT)
+                except x.AlreadyMountedError:
+                    pass
+                except TimeoutError:
+                    raise DeviceError("mount_timeout", "Your iPhone didn't finish setting up its developer tools. "
+                                      "Unlock it, unplug and replug the cable, then try again.") from None
         except Exception as e:
             raise explain(e) from e
 
