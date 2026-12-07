@@ -73,8 +73,8 @@ export const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar({
 
   return (
     <div className="relative w-full">
-      <div className="glass flex h-12 items-center gap-3 rounded-full px-5 focus-within:border-overprint/60">
-        <Search className="size-5 shrink-0 text-ink" aria-hidden />
+      <div className="flex h-11 items-center gap-2.5 px-3">
+        <Search className="size-4 shrink-0 text-ink-muted" aria-hidden />
         <input
           ref={input}
           value={q}
@@ -99,7 +99,7 @@ export const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar({
       </div>
 
       {showList && (
-        <div className="glass absolute inset-x-0 top-14 z-20 overflow-hidden rounded-2xl">
+        <div className="glass absolute inset-x-0 top-[52px] z-20 overflow-hidden rounded-2xl">
           <div id={`${id}-list`} role="listbox" aria-label={copy.search.label} className="max-h-80 overflow-y-auto py-1">
             {hits.map((h, i) => (
               <div

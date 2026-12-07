@@ -91,6 +91,8 @@ const EMPTY = line([])
 
 /** Stop badges read S, 2, 3 … E, like the panel list. */
 export const stopLabel = (i: number, n: number) => (i === 0 ? "S" : i === n - 1 ? "E" : String(i + 1))
+export const stopKind = (i: number, n: number) => (i === 0 ? "start" : i === n - 1 ? "end" : "via")
+const RAMP = ["interpolate", ["linear"], ["line-progress"], 0, "#6FE3A8", 1, "#E57AA8"] as any
 
 export const MapView = forwardRef<MapHandle, Props>(function MapView({ theme, selected, simulated, arrival, routeLine, routePlaying, stops, focus, onPick }, ref) {
   const box = useRef<HTMLDivElement>(null)
@@ -111,7 +113,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView({ theme, se
       const map = mapRef.current, gl = glRef.current
       if (!map || !gl || !coords.length) return
       const b = coords.reduce((bb, c) => bb.extend(c), new gl.LngLatBounds(coords[0], coords[0]))
-      map.fitBounds(b, { padding: { top: 120, bottom: 120, left: 100, right: 440 }, duration: reduced() ? 0 : 800 })
+      map.fitBounds(b, { padding: { top: 120, bottom: 120, left: 80, right: 400 }, duration: reduced() ? 0 : 800 })
     },
   }), [])
 
@@ -140,9 +142,9 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView({ theme, se
           recolorMapbox(map, palettes[theme])
           add3D(map, theme)
         }
-        map.addSource("route", { type: "geojson", data: EMPTY })
+        map.addSource("route", { type: "geojson", data: EMPTY, lineMetrics: true })  // lineMetrics: needed for the gradient
         map.addSource("arc", { type: "geojson", data: EMPTY })
-        map.addLayer({ id: "sn-route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#E57AA8", "line-width": 4 } })
+        map.addLayer({ id: "sn-route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-gradient": RAMP, "line-width": 4.5 } })
         map.addLayer({ id: "sn-arc", type: "line", source: "arc", layout: { "line-cap": "round" }, paint: { "line-color": "#6FE3A8", "line-width": 2, "line-dasharray": [0.6, 2] } })
         resolve()
       }),
@@ -175,7 +177,6 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView({ theme, se
         recolorMapbox(map, palettes[theme])
         style3D(map, theme)
       } else applyPalette(map, palettes[theme])
-      map.setPaintProperty("sn-route", "line-color", getComputedStyle(document.documentElement).getPropertyValue("--route").trim())
       map.setPaintProperty("sn-route", "line-opacity", routePlaying ? 1 : 0.85)
       map.setPaintProperty("sn-arc", "line-color", getComputedStyle(document.documentElement).getPropertyValue("--overprint").trim())
     })
@@ -228,6 +229,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView({ theme, se
       const el = document.createElement("div")
       el.className = "sn-stop"
       el.textContent = stopLabel(i, stops.length)
+      el.dataset.kind = stopKind(i, stops.length)
       return new gl.Marker({ element: el }).setLngLat(ll(s)).addTo(map)
     })
   }, [stops, mapReady])

@@ -397,8 +397,11 @@ async def osrm_route(stops, mode):
     road = road if mode == "drive" and len(road) == len(coords) - 1 and route["distance"] > 0 else None
     # driving: cruise at the roads' own speeds (playback adds the lights and turns); others: a normal pace
     cruise = sum(r * geo.dist(a, b) for r, a, b in zip(road, coords, coords[1:])) / route["distance"] if road else 0
-    return {"coordinates": coords, "distance_m": route["distance"], "duration_s": route["duration"],
-            "speed_kmh": round(cruise) if cruise else DEFAULT_SPEED[mode], "road_kmh": road}
+    speed = round(cruise) if cruise else DEFAULT_SPEED[mode]
+    # our own playback's time (lights, turns, speeding up), so the preview matches what the trip will take
+    trip_s = len(geo.simulate(coords, speed, mode, road)) - 1
+    return {"coordinates": coords, "distance_m": route["distance"], "duration_s": trip_s,
+            "speed_kmh": speed, "road_kmh": road}
 
 
 # ---- HTTP ----

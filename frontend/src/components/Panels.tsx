@@ -3,7 +3,7 @@ import QRCode from "qrcode"
 import { Bike, Car, Check, ChevronDown, Clock, Copy, Footprints, Info, Pause, Pencil, Play, Plus, Square, Trash2, X } from "lucide-react"
 import { api, fmtCoord, type HistoryItem, type LiveState, type Place, type Plan, type RemoteLinks, type RouteState, type Schedule, type Settings, type Spot } from "@/api"
 import { copy, errorText } from "@/copy"
-import { stopLabel } from "@/components/MapView"
+import { stopKind, stopLabel } from "@/components/MapView"
 import { Button } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
 import { SegmentedControl } from "@/components/ui/segmented-control"
@@ -48,8 +48,8 @@ function Toggle({ checked, onChange, children, hint }: { checked: boolean; onCha
       {hint && <Hint text={hint} />}
       <span className="relative ml-auto inline-flex shrink-0">
         <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} className="peer sr-only" />
-        <span className="h-7 w-12 rounded-full bg-ink/20 transition-colors peer-checked:bg-overprint peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-overprint" />
-        <span className="absolute top-1 left-1 size-5 rounded-full bg-white shadow transition-transform peer-checked:translate-x-5 motion-reduce:transition-none" />
+        <span className="h-6 w-10 rounded-full bg-ink/20 transition-colors peer-checked:bg-overprint peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-overprint" />
+        <span className="absolute top-1 left-1 size-4 rounded-full bg-white shadow transition-transform peer-checked:translate-x-4 motion-reduce:transition-none" />
       </span>
     </label>
   )
@@ -72,9 +72,9 @@ export function LocationPanel(p: {
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
   }
-  if (!shown) return <div className="px-5 pb-4"><Empty>{copy.location.empty}</Empty></div>
+  if (!shown) return <div className="px-4 pb-3"><Empty>{copy.location.empty}</Empty></div>
   return (
-    <div className="flex flex-col gap-4 px-5 pt-1 pb-5">
+    <div className="flex flex-col gap-3 px-4 pt-1 pb-4">
       <div>
         <p className={cn("text-label", isLive ? "text-overprint" : "text-ink-muted")}>{isLive ? copy.location.current : copy.location.selected}</p>
         {shown.name && <h3 className="mt-1 text-title font-medium text-ink">{placeTitle(shown)}</h3>}
@@ -147,16 +147,16 @@ export function RoutePanel(p: {
     { value: "cycle" as const, label: copy.route.cycle, icon: Bike, iconOnly: true },
     { value: "drive" as const, label: copy.route.drive, icon: Car, iconOnly: true },
   ]
-  // driving: the router's time already includes lights and turns at its own average; others: distance at the pace
-  const tripS = !p.plan ? 0 : p.mode === "drive" ? p.plan.duration_s * (p.plan.speed_kmh / p.speed) : p.plan.distance_m / (p.speed / 3.6)
+  // the plan's time is a simulated trip at its own speed; scale it to the slider
+  const tripS = p.plan ? p.plan.duration_s * (p.plan.speed_kmh / p.speed) : 0
   const trip = p.planning ? copy.route.planning : p.plan ? copy.route.tripValue(fmtTime(tripS), fmtDist(p.plan.distance_m, p.units)) : "–"
   return (
     <div className="flex flex-col">
-      <ol className="flex flex-col px-5 pb-2">
+      <ol className="flex flex-col px-4 pb-2">
         {p.stops.map((s, i) => (
-          <li key={i} className="group relative flex items-center gap-4 py-2">
-            {i < n - 1 && <span className="absolute top-[38px] -bottom-[14px] left-[12.5px] w-px bg-contour" aria-hidden />}
-            <span className="sn-stop shrink-0" aria-hidden>{stopLabel(i, n)}</span>
+          <li key={i} className="group relative flex items-center gap-3 py-1.5">
+            {i < n - 1 && <span className="trip-ramp-v absolute top-[32px] -bottom-[10px] left-[10px] w-0.5 rounded-full opacity-60" aria-hidden />}
+            <span className="sn-stop shrink-0" data-kind={stopKind(i, n)} aria-hidden>{stopLabel(i, n)}</span>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-body font-medium text-ink">{placeTitle(s)}</span>
               <span className="block text-label text-ink-muted">{copy.route.stopRole(i, n)}</span>
@@ -171,15 +171,15 @@ export function RoutePanel(p: {
         ))}
         <li>
           <button type="button" disabled={!!r} onClick={p.onAddStop}
-            className="flex w-full cursor-pointer items-center gap-4 py-2 text-left text-body text-ink hover:text-overprint disabled:cursor-default disabled:opacity-50">
-            <span className="grid size-[26px] place-items-center rounded-full border border-dashed border-ink-muted"><Plus className="size-4" aria-hidden /></span>
+            className="flex w-full cursor-pointer items-center gap-3 py-1.5 text-left text-body text-ink-muted hover:text-ink disabled:cursor-default disabled:opacity-50">
+            <span className="grid size-[22px] place-items-center rounded-full border border-dashed border-ink-muted"><Plus className="size-3.5" aria-hidden /></span>
             {n === 0 ? copy.route.addFirst : copy.route.addStop}
           </button>
         </li>
       </ol>
-      {n < 2 && <p className="px-5 pb-3 text-label text-ink-muted">{copy.route.empty}</p>}
+      {n < 2 && <p className="px-4 pb-3 text-label text-ink-muted">{copy.route.empty}</p>}
 
-      <fieldset disabled={!!r} className="flex flex-col gap-4 border-t border-contour px-5 py-5 disabled:opacity-60">
+      <fieldset disabled={!!r} className="flex flex-col gap-3.5 border-t border-contour px-4 py-4 disabled:opacity-60">
         <div>
           <div className="mb-3 flex items-center gap-2">
             <span id="sn-speed" className="text-body text-ink-muted">{copy.route.speed}</span>
@@ -206,46 +206,48 @@ export function RoutePanel(p: {
   )
 }
 
-// ---- Bottom centre: the main action, with a ▾ menu for scheduling ----
+// ---- The dock's main action: a solid mint pill, with a ▾ menu for scheduling ----
 export function ActionPill({ label, disabled, onClick, menu }: { label: string; disabled?: boolean; onClick: () => void; menu: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false)
+  const tone = disabled ? "bg-ink/10 text-ink-muted" : "bg-overprint text-on-overprint"
   return (
     <div className="relative">
-      {open && <div className="glass absolute bottom-[68px] left-1/2 w-[min(360px,calc(100vw-32px))] -translate-x-1/2 rounded-2xl p-4">{menu(() => setOpen(false))}</div>}
-      <div className="glass flex h-14 items-center rounded-full">
+      {open && <div className="glass absolute bottom-[58px] left-1/2 w-[min(340px,calc(100vw-32px))] -translate-x-1/2 rounded-2xl p-4">{menu(() => setOpen(false))}</div>}
+      <div className={cn("flex h-[38px] items-center rounded-full", tone)}>
         <button type="button" disabled={disabled} onClick={onClick}
-          className="h-full cursor-pointer rounded-l-full pr-6 pl-8 whitespace-nowrap text-title font-medium text-ink hover:text-overprint disabled:cursor-default disabled:text-ink-muted">
+          className="h-full cursor-pointer rounded-l-full pr-3 pl-5 text-body font-semibold whitespace-nowrap hover:brightness-110 disabled:cursor-default">
           {label}
         </button>
-        <span className="h-6 w-px bg-contour" aria-hidden />
+        <span className="h-4 w-px bg-current opacity-25" aria-hidden />
         <button type="button" disabled={disabled} onClick={() => setOpen((o) => !o)} aria-label={copy.route.more} aria-expanded={open}
-          className="h-full cursor-pointer rounded-r-full pr-6 pl-4 text-ink-muted hover:text-ink disabled:cursor-default disabled:opacity-60">
-          <ChevronDown className={cn("size-5 transition-transform", open && "rotate-180")} aria-hidden />
+          className="h-full cursor-pointer rounded-r-full pr-3.5 pl-2 hover:brightness-110 disabled:cursor-default">
+          <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} aria-hidden />
         </button>
       </div>
     </div>
   )
 }
 
-/** While a route plays: pause/resume, live speed (or "Stopped"), time left, stop. */
+/** In the dock while a route plays: pause/resume, live speed (or "Stopped"), progress, time left, stop. */
 export function PlaybackBar({ r, units, onPause, onResume, onStop }: { r: RouteState; units: Settings["units"]; onPause: () => void; onResume: () => void; onStop: () => void }) {
   const frac = r.index / Math.max(1, r.total - 1)
   const playing = r.state === "playing"
   return (
-    <div className="glass flex h-16 w-[min(520px,calc(100vw-32px))] items-center gap-4 rounded-full pr-3 pl-3">
-      <Button size="icon-lg" className="size-11 rounded-full" onClick={playing ? onPause : onResume} aria-label={playing ? copy.route.pause : copy.route.resume}>
-        {playing ? <Pause aria-hidden /> : <Play aria-hidden />}
-      </Button>
-      <div className="w-24 shrink-0" role="status" aria-live="polite">
-        <p className={cn("text-title leading-tight font-medium tabular", r.stopped ? "text-warn" : "text-ink")}>{r.stopped ? copy.route.stoppedNow : fmtSpeed(r.now_kmh, units)}</p>
-      </div>
+    <div className="flex h-[38px] w-[min(380px,calc(100vw-200px))] items-center gap-3">
+      <button type="button" className="grid size-[38px] shrink-0 cursor-pointer place-items-center rounded-full bg-overprint text-on-overprint hover:brightness-110"
+        onClick={playing ? onPause : onResume} aria-label={playing ? copy.route.pause : copy.route.resume}>
+        {playing ? <Pause className="size-4" aria-hidden /> : <Play className="size-4" aria-hidden />}
+      </button>
+      <p className={cn("w-[72px] shrink-0 text-body font-semibold tabular", r.stopped ? "text-warn" : "text-ink")} role="status" aria-live="polite">
+        {r.stopped ? copy.route.stoppedNow : fmtSpeed(r.now_kmh, units)}
+      </p>
       <div className="min-w-0 flex-1">
-        <div className="h-1.5 overflow-hidden rounded-full bg-contour" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(frac * 100)}>
-          <div className="h-full rounded-full bg-route transition-[width] duration-1000 ease-linear motion-reduce:transition-none" style={{ width: `${frac * 100}%` }} />
+        <div className="h-1 overflow-hidden rounded-full bg-ink/15" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(frac * 100)}>
+          <div className="trip-ramp h-full rounded-full transition-[width] duration-1000 ease-linear motion-reduce:transition-none" style={{ width: `${frac * 100}%` }} />
         </div>
-        <p className="mt-1 text-small text-ink-muted tabular">{copy.route.left(fmtTime(Math.max(0, r.total - 1 - r.index)))}</p>
+        <p className="mt-0.5 text-small text-ink-muted tabular">{copy.route.left(fmtTime(Math.max(0, r.total - 1 - r.index)))}</p>
       </div>
-      <Button size="icon-lg" variant="ghost" className="size-11 rounded-full" onClick={onStop} aria-label={copy.route.stop}><Square aria-hidden /></Button>
+      <button type="button" className="map-btn shrink-0" onClick={onStop} aria-label={copy.route.stop}><Square className="size-4" aria-hidden /></button>
     </div>
   )
 }
@@ -338,12 +340,12 @@ export function DevicePill({ live, online, onConnect }: { live: LiveState; onlin
   return (
     <div className="relative">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open || needsUser}
-        className="glass flex h-12 cursor-pointer items-center gap-3 rounded-full px-5 text-body font-medium text-ink">
-        <span className={cn("size-2.5 shrink-0 rounded-full", dot)} aria-hidden />
-        <span className="max-w-[180px] truncate max-[760px]:sr-only">{d ? d.name : copy.device.none}</span>
+        className="flex h-11 cursor-pointer items-center gap-2 rounded-l-full pr-3 pl-4 text-label font-medium text-ink hover:bg-ink/5">
+        <span className={cn("size-2 shrink-0 rounded-full", dot, live.phase === "ready" && "shadow-[0_0_0_3px_color-mix(in_oklab,var(--ready)_25%,transparent)]")} aria-hidden />
+        <span className="max-w-[120px] truncate max-[760px]:sr-only">{d ? d.name : copy.device.none}</span>
       </button>
       {(open || needsUser) && (
-        <div className="glass absolute top-14 left-0 z-20 w-72 rounded-2xl p-4" role="status" aria-live="polite">
+        <div className="glass absolute top-[52px] left-0 z-20 w-72 rounded-2xl p-4" role="status" aria-live="polite">
           <p className="truncate text-body font-medium text-ink">{d ? d.name : copy.device.disconnected}</p>
           <p className="text-label text-ink-muted">{d ? `${copy.device.ios(d.ios)}, ${d.connection === "usb" ? copy.device.usb : copy.device.wifi}. ${state}` : state}</p>
           {live.phase === "connecting" && <p className="text-label text-ink-muted">{copy.device.connectingHint}</p>}
@@ -358,7 +360,7 @@ export function DevicePill({ live, online, onConnect }: { live: LiveState; onlin
 // ---- Settings ----
 export function SettingsPanel({ settings, onChange, onWifi, canWifi }: { settings: Settings; onChange: (s: Partial<Settings>) => void; onWifi: () => void; canWifi: boolean }) {
   return (
-    <div className="flex flex-col gap-4 px-5 pb-5">
+    <div className="flex flex-col gap-4 px-4 pb-4">
       <Toggle checked={settings.restore_on_quit} onChange={(v) => onChange({ restore_on_quit: v })}>{copy.settings.restoreOnQuit}</Toggle>
       <Toggle checked={settings.auto_ready} onChange={(v) => onChange({ auto_ready: v })}>{copy.settings.autoReady}</Toggle>
       <div className="flex flex-col gap-1.5">

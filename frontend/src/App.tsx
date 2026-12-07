@@ -198,8 +198,8 @@ export default function App() {
 
   const isRoute = tab === "route"
   const panelTitle = showSettings ? copy.settings.title : isRoute ? copy.route.title : tab === "saved" ? copy.tabs.saved : tab === "history" ? copy.tabs.history : copy.location.title
-  const pill = "h-9 cursor-pointer rounded-full px-4 text-body text-ink-muted hover:text-ink"
-  const pillOn = "h-9 cursor-pointer rounded-full border border-contour bg-ink/5 px-4 text-body text-ink hover:bg-ink/10"
+  const pill = "h-8 cursor-pointer rounded-full px-3 text-label text-ink-muted hover:text-ink"
+  const pillOn = "h-8 cursor-pointer rounded-full bg-ink/8 px-3.5 text-label font-medium text-ink hover:bg-ink/12 disabled:opacity-50"
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-deep">
@@ -216,24 +216,23 @@ export default function App() {
         onPick={pick}
       />
 
-      {/* top bar: device, search, mode */}
-      <div className="pointer-events-none absolute inset-x-4 top-4 z-10 flex items-start gap-3 max-[760px]:inset-x-3 max-[760px]:flex-wrap">
-        <div className="pointer-events-auto"><DevicePill live={live} online={online} onConnect={() => api.connect().catch(showError)} /></div>
-        <div className="pointer-events-auto mx-auto w-full max-w-[600px] min-w-0 max-[760px]:order-last max-[760px]:max-w-none max-[760px]:basis-full">
+      {/* top: one command bar in the middle (device · search · mode) */}
+      <div className="glass absolute top-4 left-1/2 z-10 flex w-[min(720px,calc(100%-32px))] -translate-x-1/2 items-center rounded-full">
+        <DevicePill live={live} online={online} onConnect={() => api.connect().catch(showError)} />
+        <span className="h-5 w-px bg-contour" aria-hidden />
+        <div className="min-w-0 flex-1">
           <SearchBar ref={search} placeholder={isRoute ? copy.search.placeholderRoute : copy.search.placeholder} onChoose={choose} />
         </div>
-        <div className="glass pointer-events-auto ml-auto rounded-full">
-          <SegmentedControl label={copy.tabs.label} value={isRoute ? "route" : "static"} className="h-12 border-0 bg-transparent p-1.5 [&_button]:h-9 [&_button]:px-5 [&_button]:text-body"
-            onValueChange={(v) => { setShowSettings(false); setTab(v === "route" ? "route" : "location") }}
-            options={[{ value: "static", label: copy.tabs.static }, { value: "route", label: copy.tabs.route }]} />
-        </div>
+        <SegmentedControl label={copy.tabs.label} value={isRoute ? "route" : "static"} className="mr-1 border-0 bg-ink/5 p-0.5 [&_button]:h-8 [&_button]:px-3.5"
+          onValueChange={(v) => { setShowSettings(false); setTab(v === "route" ? "route" : "location") }}
+          options={[{ value: "static", label: copy.tabs.static }, { value: "route", label: copy.tabs.route }]} />
       </div>
 
       {/* right panel */}
       <aside aria-label={panelTitle}
-        className="glass absolute top-[84px] right-4 z-10 flex max-h-[calc(100%-180px)] w-[380px] flex-col overflow-hidden rounded-3xl max-[760px]:inset-x-3 max-[760px]:top-auto max-[760px]:bottom-[92px] max-[760px]:max-h-[45%] max-[760px]:w-auto">
-        <header className="flex items-center gap-1 border-b border-contour py-3 pr-3 pl-5">
-          <h2 className="mr-auto text-title font-semibold text-ink">{panelTitle}</h2>
+        className="glass absolute top-[76px] right-6 z-10 flex max-h-[calc(100%-160px)] w-[330px] flex-col overflow-hidden rounded-[22px] max-[760px]:inset-x-3 max-[760px]:top-auto max-[760px]:bottom-[80px] max-[760px]:max-h-[45%] max-[760px]:w-auto">
+        <header className="flex items-center gap-1 border-b border-contour py-2.5 pr-2.5 pl-4">
+          <h2 className="mr-auto text-title font-semibold tracking-tight text-ink">{panelTitle}</h2>
           {showSettings ? (
             <button type="button" className={pillOn} onClick={() => setShowSettings(false)}>{copy.settings.close}</button>
           ) : isRoute ? (
@@ -250,7 +249,7 @@ export default function App() {
             <button type="button" className={pillOn} onClick={() => setTab("location")}>{copy.tabs.back}</button>
           )}
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto pt-3">
+        <div className="min-h-0 flex-1 overflow-y-auto pt-2.5">
           {showSettings ? (
             <SettingsPanel
               settings={settings}
@@ -268,7 +267,7 @@ export default function App() {
           ) : tab === "location" ? (
             <LocationPanel selected={selected} live={live} busy={busy} onRestore={restore} onSave={savePlace} />
           ) : (
-            <div className="px-5 pb-4">
+            <div className="px-4 pb-3">
               {tab === "saved" ? (
                 <SavedPanel
                   places={places}
@@ -290,18 +289,14 @@ export default function App() {
         </div>
       </aside>
 
-      {/* left: map controls, settings */}
-      <div className="glass absolute top-1/2 left-4 z-10 flex -translate-y-1/2 flex-col gap-1 rounded-full p-1 max-[760px]:hidden">
-        <button type="button" className="map-btn" onClick={() => map.current?.zoomIn()} aria-label={copy.map.zoomIn}><Plus className="size-5" aria-hidden /></button>
-        <button type="button" className="map-btn" onClick={() => map.current?.zoomOut()} aria-label={copy.map.zoomOut}><Minus className="size-5" aria-hidden /></button>
-        <button type="button" className="map-btn disabled:cursor-default disabled:opacity-40" disabled={!live.location} aria-label={copy.map.locate}
-          onClick={() => live.location && setFocus({ center: [live.location.lon, live.location.lat], key: Date.now() })}><LocateFixed className="size-5" aria-hidden /></button>
-      </div>
-      <button type="button" className="glass map-btn absolute bottom-12 left-4 z-10 size-12 max-[760px]:bottom-[34px]" aria-label={copy.device.settings} aria-pressed={showSettings}
-        onClick={() => setShowSettings((v) => !v)}><Gear className="size-5" aria-hidden /></button>
-
-      {/* bottom centre: the one main action */}
-      <div className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2">
+      {/* bottom: one dock in the middle (settings · locate · zoom | the main action or playback) */}
+      <div className="glass absolute bottom-5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-full p-1">
+        <button type="button" className="map-btn" aria-label={copy.device.settings} aria-pressed={showSettings} onClick={() => setShowSettings((v) => !v)}><Gear className="size-4" aria-hidden /></button>
+        <button type="button" className="map-btn" disabled={!live.location} aria-label={copy.map.locate}
+          onClick={() => live.location && setFocus({ center: [live.location.lon, live.location.lat], key: Date.now() })}><LocateFixed className="size-4" aria-hidden /></button>
+        <button type="button" className="map-btn max-[760px]:hidden" onClick={() => map.current?.zoomOut()} aria-label={copy.map.zoomOut}><Minus className="size-4" aria-hidden /></button>
+        <button type="button" className="map-btn max-[760px]:hidden" onClick={() => map.current?.zoomIn()} aria-label={copy.map.zoomIn}><Plus className="size-4" aria-hidden /></button>
+        {(live.route || isRoute || (selected && tab === "location")) && <span className="mx-1.5 h-5 w-px bg-contour" aria-hidden />}
         {live.route ? (
           <PlaybackBar r={live.route} units={settings.units} onStop={stopRoute}
             onPause={() => api.pauseRoute().catch(showError)} onResume={() => api.resumeRoute().catch(showError)} />

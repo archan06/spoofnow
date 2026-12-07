@@ -1,13 +1,13 @@
 import type { Map as MlMap, StyleSpecification } from "maplibre-gl"
 
-// Graphite land with mint roads. With a Mapbox token the app uses Mapbox's own style, recoloured by
+// Graphite land, quiet teal roads (the trip's mint → pink line stays the brightest thing on the map). With a Mapbox token the app uses Mapbox's own style, recoloured by
 // recolorMapbox(); without one it falls back to OpenFreeMap tiles (OpenMapTiles schema, no key) via buildStyle().
 // Pink never appears in the base map; it is the route.
 
 export interface Palette { water: string; land: string; park: string; building: string; road: string; roadMajor: string; casing: string; label: string; labelHalo: string; boundary: string }
 
 export const palettes: Record<"dark" | "light", Palette> = {
-  dark: { water: "#101113", land: "#1B1C1F", park: "#1E2422", building: "#24262A", road: "#3E9C74", roadMajor: "#7CEBB5", casing: "#1B1C1F", label: "#D7D9DC", labelHalo: "#1B1C1F", boundary: "#4A4E55" },
+  dark: { water: "#0E1014", land: "#17191D", park: "#1A2120", building: "#212328", road: "#2C5A50", roadMajor: "#58C7A4", casing: "#17191D", label: "#B9BDC4", labelHalo: "#17191D", boundary: "#454951" },
   light: { water: "#C9D6E3", land: "#F2F3F5", park: "#DDEBE2", building: "#E4E6EA", road: "#9ADBB9", roadMajor: "#3FBF85", casing: "#F2F3F5", label: "#3A3D42", labelHalo: "#F2F3F5", boundary: "#A9ADB5" },
 }
 

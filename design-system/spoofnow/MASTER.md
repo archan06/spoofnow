@@ -1,5 +1,12 @@
 # SpoofNow design system (MASTER)
 
+> **Revision 4 (2026-12-07, Alex: "add your own spin, slightly smaller, more centered").** Everything gathers in the
+> middle: one glass **command bar** top-centre (device dot + name · search · Static/Route), one glass **dock**
+> bottom-centre (settings · locate · zoom − + | main action, which turns into playback). Panel on the right, 330 px,
+> 22 px radius. Font **Sora**, type one step smaller (body 13.5). Signature: a trip reads **mint → pink** (start badge
+> mint, end badge pink, route line `line-gradient`, stop timeline, progress bar). Main action is a solid mint pill.
+> Map roads quieter teal (`#58C7A4` major, `#2C5A50` minor) so the trip line is the brightest thing. Rev 3 is history.
+
 > **Revision 3 (2026-12-07, Alex sent a reference screenshot).** Replaces the terminal look. Soft dark map app:
 > Poppins; graphite chrome (`#17181B` page, `#232528` panels, hairline `#393C42`, text `#F2F3F5` / muted `#9A9EA6`);
 > frosted floating panels (`.glass`), pills everywhere. Map: graphite land, **mint roads** (`#7CEBB5` major, `#3E9C74`
