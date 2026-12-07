@@ -10,12 +10,12 @@ from spoofnow.store import Store
 def test_route_plays_pauses_and_stops(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "PhoneClass", FakePhone)
     with TestClient(server.create_app(Store(tmp_path / "t.db")), client=("127.0.0.1", 50000)) as c:
-        # ~111 m north at 360 km/h (100 m/s) -> 3 points, one per second
+        # ~111 m north at 360 km/h (100 m/s): a few seconds with speeding up and braking
         body = {"coordinates": [[0.0, 0.0], [0.0, 0.001]], "speed_kmh": 360, "loop": False, "jitter_m": 0}
         assert c.post("/api/route/start", json=body).status_code == 200
         time.sleep(1.3)
         st = c.get("/api/state").json()
-        assert st["route"]["total"] == 3 and st["route"]["index"] >= 1
+        assert st["route"]["total"] >= 3 and st["route"]["index"] >= 1
         assert st["phase"] == "ready" and st["location"]["lat"] > 0
         c.post("/api/route/pause")
         idx = c.get("/api/state").json()["route"]["index"]

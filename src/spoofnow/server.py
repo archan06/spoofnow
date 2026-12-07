@@ -52,6 +52,8 @@ class RouteStart(BaseModel):
     speed_kmh: float = Field(gt=0, le=1000)
     loop: bool = False
     jitter_m: float = Field(default=0, ge=0, le=50)
+    mode: str = Field(default="walk", pattern="^(walk|cycle|drive)$")
+    road_kmh: list[float] | None = None  # one per segment, from the plan; makes fast roads faster
 
 
 class Rename(BaseModel):
@@ -271,22 +273,26 @@ class App:
     # ---- routes ----
     async def start_route(self, r: RouteStart):
         await self.stop_route()
-        points = geo.interpolate(r.coordinates, r.speed_kmh / 3.6)  # one point per second of travel
+        def trip():  # a fresh one each lap, so a looped route doesn't stop at the same lights every time
+            return geo.simulate(r.coordinates, r.speed_kmh, r.mode, r.road_kmh)
+        points = trip()
         self.route = {"state": "playing", "index": 0, "total": len(points), "speed_kmh": r.speed_kmh,
-                      "loop": r.loop, "coordinates": r.coordinates, "points": points}
+                      "loop": r.loop, "mode": r.mode, "coordinates": r.coordinates, "now_kmh": 0.0,
+                      "stopped": False, "points": points}
         self.resume.set()
-        self.route_task = asyncio.create_task(self._play(points, r.loop, r.jitter_m))
+        self.route_task = asyncio.create_task(self._play(points, trip, r.loop, r.jitter_m))
         await self.broadcast()
 
-    async def _play(self, points, loop, jitter_m):
+    async def _play(self, points, trip, loop, jitter_m):
         loop_t = asyncio.get_running_loop()
         i, next_t = 0, loop_t.time()
+        drift = geo.Drift(jitter_m) if jitter_m else None
         try:
             while True:
                 if not self.resume.is_set():
                     await self.resume.wait()
                     next_t = loop_t.time()
-                p = geo.jitter(points[i], jitter_m) if jitter_m else points[i]
+                p = drift(points[i]) if drift else points[i]
                 try:
                     await self.device_call(lambda ph: ph.set_location(p[1], p[0]))
                 except DeviceError:
@@ -294,14 +300,16 @@ class App:
                     await self.broadcast()
                     continue
                 self.location = {"lat": p[1], "lon": p[0], "name": None}
-                self.route["index"] = i
+                self.route.update(index=i, now_kmh=round(points[i][2] * 3.6, 1),
+                                  stopped=points[i][2] == 0 and 0 < i < len(points) - 1)
                 self.caffeinate_on()
                 await self.broadcast()
                 i += 1
                 if i == len(points):
                     if not loop:
                         break
-                    i = 0
+                    i, points = 0, trip()
+                    self.route.update(points=points, total=len(points))
                 next_t += 1
                 await asyncio.sleep(max(0.0, next_t - loop_t.time()))
         finally:
@@ -379,13 +387,18 @@ async def osrm_route(stops, mode):
     path = ";".join(f"{lon},{lat}" for lon, lat in stops)
     r = await asyncio.to_thread(
         requests.get, f"https://routing.openstreetmap.de/{OSRM[mode]}/route/v1/driving/{path}",
-        params={"overview": "full", "geometries": "geojson"}, headers={"User-Agent": USER_AGENT}, timeout=15)
+        params={"overview": "full", "geometries": "geojson", "annotations": "speed"}, headers={"User-Agent": USER_AGENT}, timeout=15)
     data = r.json()
     if data.get("code") != "Ok":
         raise HTTPException(422, {"code": "no_route", "message": data.get("message", "No route")})
     route = data["routes"][0]
-    return {"coordinates": route["geometry"]["coordinates"], "distance_m": route["distance"],
-            "duration_s": route["duration"], "speed_kmh": DEFAULT_SPEED[mode]}
+    road = [v * 3.6 for leg in route["legs"] for v in leg.get("annotation", {}).get("speed", [])]
+    coords = route["geometry"]["coordinates"]
+    road = road if mode == "drive" and len(road) == len(coords) - 1 and route["distance"] > 0 else None
+    # driving: cruise at the roads' own speeds (playback adds the lights and turns); others: a normal pace
+    cruise = sum(r * geo.dist(a, b) for r, a, b in zip(road, coords, coords[1:])) / route["distance"] if road else 0
+    return {"coordinates": coords, "distance_m": route["distance"], "duration_s": route["duration"],
+            "speed_kmh": round(cruise) if cruise else DEFAULT_SPEED[mode], "road_kmh": road}
 
 
 # ---- HTTP ----
