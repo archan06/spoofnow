@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import { api, ApiError, fmtCoord, useLiveState, type HistoryItem, type LngLat, type Place, type Plan, type Schedule, type Settings, type Spot } from "@/api"
 import { copy, errorText } from "@/copy"
-import { MapView, type Arrival } from "@/components/MapView"
+import { MapView, type Arrival, type MapHandle } from "@/components/MapView"
 import { SearchBar, type SearchBarHandle } from "@/components/SearchBar"
-import { DeviceStatus, HistoryPanel, LocationPanel, RoutePanel, SavedPanel, SettingsPanel, type Mode } from "@/components/Panels"
+import { LocateFixed, Minus, Plus, Settings as Gear } from "lucide-react"
+import { ActionPill, DevicePill, HistoryPanel, LocationPanel, PlaybackBar, RoutePanel, SavedPanel, SchedulePicker, SettingsPanel, type EndAction, type Mode } from "@/components/Panels"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Toaster } from "@/components/ui/sonner"
 
@@ -41,6 +42,7 @@ export default function App() {
   const [focus, setFocus] = useState<{ center: LngLat; key: number } | null>(null)
   const [busy, setBusy] = useState(false)
   const search = useRef<SearchBarHandle>(null)
+  const map = useRef<MapHandle>(null)
 
   // route builder
   const [stops, setStops] = useState<Spot[]>([])
@@ -48,6 +50,7 @@ export default function App() {
   const [speed, setSpeed] = useState(DEFAULT_SPEED.walk)
   const [loop, setLoop] = useState(false)
   const [jitter, setJitter] = useState(false)
+  const [endAction, setEndAction] = useState<EndAction>("stay")
   const [plan, setPlan] = useState<Plan | null>(null)
   const [planning, setPlanning] = useState(false)
   const [planError, setPlanError] = useState("")
@@ -83,10 +86,14 @@ export default function App() {
   const hadRoute = useRef(false)
   const stoppedByUser = useRef(false)
   useEffect(() => {
-    if (hadRoute.current && !live.route && !stoppedByUser.current) toast.success(copy.route.finished)
+    if (hadRoute.current && !live.route && !stoppedByUser.current) {
+      // shortcut: "At the end: Reset" runs here, so it only applies while the app is open (not to scheduled routes after a quit)
+      if (endAction === "reset") api.restore().then(() => toast.success(copy.route.finished, { description: copy.location.restored })).catch(showError)
+      else toast.success(copy.route.finished)
+    }
     hadRoute.current = !!live.route
     if (!live.route) stoppedByUser.current = false
-  }, [live.route])
+  }, [live.route, endAction])
 
   // plan the route whenever the stops, mode or loop change
   useEffect(() => {
@@ -98,7 +105,7 @@ export default function App() {
     let stale = false
     const t = setTimeout(() => {
       api.plan(pts, mode)
-        .then((p) => { if (!stale) setPlan(p) })
+        .then((p) => { if (!stale) { setPlan(p); if (mode === "drive") setSpeed(p.speed_kmh) } })
         .catch((e: ApiError) => { if (!stale) setPlanError(errorText(e.code)) })
         .finally(() => { if (!stale) setPlanning(false) })
     }, 300)
@@ -128,13 +135,17 @@ export default function App() {
     } catch (e) { showError(e) } finally { setBusy(false) }
   }
 
+  const routeBody = useCallback((p: Plan) => ({
+    coordinates: p.coordinates, speed_kmh: speed, loop, jitter_m: jitter ? JITTER_M : 0, mode, road_kmh: p.road_kmh,
+  }), [speed, loop, jitter, mode])
+
   const startRoute = useCallback(async () => {
     if (!plan) return
     try {
-      await api.startRoute({ coordinates: plan.coordinates, speed_kmh: speed, loop, jitter_m: jitter ? JITTER_M : 0 })
+      await api.startRoute(routeBody(plan))
       toast.success(copy.route.started)
     } catch (e) { showError(e) }
-  }, [plan, speed, loop, jitter])
+  }, [plan, routeBody])
 
   const stopRoute = async () => {
     stoppedByUser.current = true
@@ -150,7 +161,7 @@ export default function App() {
       if (kind === "location" && selected) {
         await api.addSchedule({ at, kind, payload: { lat: selected.lat, lon: selected.lon, name: selected.name ?? null }, label: copy.schedule.location(selected.name?.split(",")[0] ?? fmtCoord(selected)) })
       } else if (kind === "route" && plan) {
-        await api.addSchedule({ at, kind, payload: { coordinates: plan.coordinates, speed_kmh: speed, loop, jitter_m: jitter ? JITTER_M : 0 }, label: copy.schedule.route(stops.length) })
+        await api.addSchedule({ at, kind, payload: routeBody(plan), label: copy.schedule.route(stops.length) })
       }
       toast.success(copy.schedule.added)
       refresh()
@@ -184,86 +195,124 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey)
   }, [tab, live.route, startRoute, changeLocation])
 
-  const tabs = useMemo(() => [
-    { value: "location" as const, label: copy.tabs.location },
-    { value: "route" as const, label: copy.tabs.route },
-    { value: "saved" as const, label: copy.tabs.saved },
-    { value: "history" as const, label: copy.tabs.history },
-  ], [])
+
+  const isRoute = tab === "route"
+  const panelTitle = showSettings ? copy.settings.title : isRoute ? copy.route.title : tab === "saved" ? copy.tabs.saved : tab === "history" ? copy.tabs.history : copy.location.title
+  const pill = "h-9 cursor-pointer rounded-full px-4 text-body text-ink-muted hover:text-ink"
+  const pillOn = "h-9 cursor-pointer rounded-full border border-contour bg-ink/5 px-4 text-body text-ink hover:bg-ink/10"
 
   return (
-    <div className="scanlines relative h-full w-full overflow-hidden bg-deep">
-
-      <div className="pointer-events-none absolute inset-3 z-10 flex w-[min(360px,calc(100%-24px))] flex-col gap-3 max-[760px]:w-auto">
-        <div className="pointer-events-auto">
-          <SearchBar ref={search} placeholder={tab === "route" ? copy.search.placeholderRoute : copy.search.placeholder} onChoose={choose} />
-        </div>
-
-        <aside aria-label={copy.app.name} className="hud pointer-events-auto flex min-h-0 flex-col rounded-sm border border-contour bg-shoal/95 backdrop-blur-sm max-[760px]:mt-auto max-[760px]:mb-6 max-[760px]:max-h-[55%]">
-          {showSettings ? (
-            <div className="min-h-0 flex-1 overflow-y-auto p-4">
-              <SettingsPanel
-                settings={settings}
-                canWifi={live.device?.connection === "usb"}
-                onChange={async (c) => { setSettings((s) => ({ ...s, ...c })); try { setSettings(await api.updateSettings(c)) } catch (e) { showError(e) } }}
-                onWifi={async () => { try { await api.wifi(); toast.success(copy.settings.wifiOn) } catch (e) { showError(e) } }}
-                onClose={() => setShowSettings(false)}
-              />
-            </div>
-          ) : (
-            <>
-              <div className="p-3 pb-0">
-                <SegmentedControl label={copy.tabs.label} options={tabs} value={tab} onValueChange={setTab} fullWidth />
-              </div>
-              <div className="min-h-0 flex-1 overflow-y-auto p-4">
-                {tab === "location" && (
-                  <LocationPanel selected={selected} live={live} busy={busy} onChange={() => changeLocation()} onRestore={restore} onSave={savePlace} onSchedule={(at) => schedule(at, "location")} />
-                )}
-                {tab === "route" && (
-                  <RoutePanel
-                    stops={stops} setStops={setStops} mode={mode} setMode={setMode} speed={speed} setSpeed={setSpeed}
-                    loop={loop} setLoop={setLoop} jitter={jitter} setJitter={setJitter}
-                    plan={plan} planning={planning} planError={planError} units={settings.units} live={live}
-                    onStart={startRoute} onStop={stopRoute}
-                    onPause={() => api.pauseRoute().catch(showError)} onResume={() => api.resumeRoute().catch(showError)}
-                    onSchedule={(at) => schedule(at, "route")}
-                  />
-                )}
-                {tab === "saved" && (
-                  <SavedPanel
-                    places={places}
-                    onGo={(p) => changeLocation(p)}
-                    onRename={async (p, name) => { try { await api.renamePlace(p.id, name); refresh() } catch (e) { showError(e) } }}
-                    onDelete={async (p) => { try { await api.deletePlace(p.id); toast.success(copy.saved.deleted); refresh() } catch (e) { showError(e) } }}
-                  />
-                )}
-                {tab === "history" && (
-                  <HistoryPanel
-                    history={history}
-                    schedules={schedules}
-                    onPick={(h) => { setSelected({ lat: h.lat, lon: h.lon, name: h.name }); setFocus({ center: [h.lon, h.lat], key: Date.now() }); setTab("location") }}
-                    onClear={async () => { try { await api.clearHistory(); toast.success(copy.history.cleared); refresh() } catch (e) { showError(e) } }}
-                    onCancelSchedule={async (s) => { try { await api.deleteSchedule(s.id); refresh() } catch (e) { showError(e) } }}
-                  />
-                )}
-              </div>
-            </>
-          )}
-          <DeviceStatus live={live} online={online} onConnect={() => api.connect().catch(showError)} onSettings={() => setShowSettings((v) => !v)} />
-        </aside>
-      </div>
-      {/* after the sidebar in the DOM so Tab reaches search and panels first */}
+    <div className="relative h-full w-full overflow-hidden bg-deep">
       <MapView
+        ref={map}
         theme={theme}
         selected={tab === "location" ? selected : null}
         simulated={live.location}
         arrival={arrival}
-        routeLine={live.route?.coordinates ?? (tab === "route" ? plan?.coordinates ?? null : null)}
+        routeLine={live.route?.coordinates ?? (isRoute ? plan?.coordinates ?? null : null)}
         routePlaying={!!live.route}
-        stops={tab === "route" || live.route ? stops : []}
+        stops={isRoute || live.route ? stops : []}
         focus={focus}
         onPick={pick}
       />
+
+      {/* top bar: device, search, mode */}
+      <div className="pointer-events-none absolute inset-x-4 top-4 z-10 flex items-start gap-3 max-[760px]:inset-x-3 max-[760px]:flex-wrap">
+        <div className="pointer-events-auto"><DevicePill live={live} online={online} onConnect={() => api.connect().catch(showError)} /></div>
+        <div className="pointer-events-auto mx-auto w-full max-w-[600px] min-w-0 max-[760px]:order-last max-[760px]:max-w-none max-[760px]:basis-full">
+          <SearchBar ref={search} placeholder={isRoute ? copy.search.placeholderRoute : copy.search.placeholder} onChoose={choose} />
+        </div>
+        <div className="glass pointer-events-auto ml-auto rounded-full">
+          <SegmentedControl label={copy.tabs.label} value={isRoute ? "route" : "static"} className="h-12 border-0 bg-transparent p-1.5 [&_button]:h-9 [&_button]:px-5 [&_button]:text-body"
+            onValueChange={(v) => { setShowSettings(false); setTab(v === "route" ? "route" : "location") }}
+            options={[{ value: "static", label: copy.tabs.static }, { value: "route", label: copy.tabs.route }]} />
+        </div>
+      </div>
+
+      {/* right panel */}
+      <aside aria-label={panelTitle}
+        className="glass absolute top-[84px] right-4 z-10 flex max-h-[calc(100%-180px)] w-[380px] flex-col overflow-hidden rounded-3xl max-[760px]:inset-x-3 max-[760px]:top-auto max-[760px]:bottom-[92px] max-[760px]:max-h-[45%] max-[760px]:w-auto">
+        <header className="flex items-center gap-1 border-b border-contour py-3 pr-3 pl-5">
+          <h2 className="mr-auto text-title font-semibold text-ink">{panelTitle}</h2>
+          {showSettings ? (
+            <button type="button" className={pillOn} onClick={() => setShowSettings(false)}>{copy.settings.close}</button>
+          ) : isRoute ? (
+            <>
+              {stops.length > 0 && !live.route && <button type="button" className={pill} onClick={() => setStops([])}>{copy.route.clear}</button>}
+              <button type="button" className={pillOn} disabled={!plan && !live.route} onClick={() => map.current?.fit(live.route?.coordinates ?? plan?.coordinates ?? [])}>{copy.route.preview}</button>
+            </>
+          ) : tab === "location" ? (
+            <>
+              <button type="button" className={pill} onClick={() => setTab("saved")}>{copy.tabs.saved}</button>
+              <button type="button" className={pill} onClick={() => setTab("history")}>{copy.tabs.history}</button>
+            </>
+          ) : (
+            <button type="button" className={pillOn} onClick={() => setTab("location")}>{copy.tabs.back}</button>
+          )}
+        </header>
+        <div className="min-h-0 flex-1 overflow-y-auto pt-3">
+          {showSettings ? (
+            <SettingsPanel
+              settings={settings}
+              canWifi={live.device?.connection === "usb"}
+              onChange={async (c) => { setSettings((s) => ({ ...s, ...c })); try { setSettings(await api.updateSettings(c)) } catch (e) { showError(e) } }}
+              onWifi={async () => { try { await api.wifi(); toast.success(copy.settings.wifiOn) } catch (e) { showError(e) } }}
+            />
+          ) : isRoute ? (
+            <RoutePanel
+              stops={stops} setStops={setStops} mode={mode} setMode={setMode} speed={speed} setSpeed={setSpeed}
+              loop={loop} setLoop={setLoop} jitter={jitter} setJitter={setJitter} endAction={endAction} setEndAction={setEndAction}
+              plan={plan} planning={planning} planError={planError} units={settings.units} live={live}
+              onAddStop={() => search.current?.focus()}
+            />
+          ) : tab === "location" ? (
+            <LocationPanel selected={selected} live={live} busy={busy} onRestore={restore} onSave={savePlace} />
+          ) : (
+            <div className="px-5 pb-4">
+              {tab === "saved" ? (
+                <SavedPanel
+                  places={places}
+                  onGo={(p) => changeLocation(p)}
+                  onRename={async (p, name) => { try { await api.renamePlace(p.id, name); refresh() } catch (e) { showError(e) } }}
+                  onDelete={async (p) => { try { await api.deletePlace(p.id); toast.success(copy.saved.deleted); refresh() } catch (e) { showError(e) } }}
+                />
+              ) : (
+                <HistoryPanel
+                  history={history}
+                  schedules={schedules}
+                  onPick={(h) => { setSelected({ lat: h.lat, lon: h.lon, name: h.name }); setFocus({ center: [h.lon, h.lat], key: Date.now() }); setTab("location") }}
+                  onClear={async () => { try { await api.clearHistory(); toast.success(copy.history.cleared); refresh() } catch (e) { showError(e) } }}
+                  onCancelSchedule={async (s) => { try { await api.deleteSchedule(s.id); refresh() } catch (e) { showError(e) } }}
+                />
+              )}
+            </div>
+          )}
+        </div>
+      </aside>
+
+      {/* left: map controls, settings */}
+      <div className="glass absolute top-1/2 left-4 z-10 flex -translate-y-1/2 flex-col gap-1 rounded-full p-1 max-[760px]:hidden">
+        <button type="button" className="map-btn" onClick={() => map.current?.zoomIn()} aria-label={copy.map.zoomIn}><Plus className="size-5" aria-hidden /></button>
+        <button type="button" className="map-btn" onClick={() => map.current?.zoomOut()} aria-label={copy.map.zoomOut}><Minus className="size-5" aria-hidden /></button>
+        <button type="button" className="map-btn disabled:cursor-default disabled:opacity-40" disabled={!live.location} aria-label={copy.map.locate}
+          onClick={() => live.location && setFocus({ center: [live.location.lon, live.location.lat], key: Date.now() })}><LocateFixed className="size-5" aria-hidden /></button>
+      </div>
+      <button type="button" className="glass map-btn absolute bottom-12 left-4 z-10 size-12 max-[760px]:bottom-[34px]" aria-label={copy.device.settings} aria-pressed={showSettings}
+        onClick={() => setShowSettings((v) => !v)}><Gear className="size-5" aria-hidden /></button>
+
+      {/* bottom centre: the one main action */}
+      <div className="absolute bottom-5 left-1/2 z-10 -translate-x-1/2">
+        {live.route ? (
+          <PlaybackBar r={live.route} units={settings.units} onStop={stopRoute}
+            onPause={() => api.pauseRoute().catch(showError)} onResume={() => api.resumeRoute().catch(showError)} />
+        ) : isRoute ? (
+          <ActionPill label={copy.route.start} disabled={!plan || planning} onClick={startRoute}
+            menu={(close) => <SchedulePicker onSchedule={(at) => schedule(at, "route")} onClose={close} />} />
+        ) : selected && tab === "location" ? (
+          <ActionPill label={busy ? copy.location.working : copy.location.change} disabled={busy} onClick={() => changeLocation()}
+            menu={(close) => <SchedulePicker onSchedule={(at) => schedule(at, "location")} onClose={close} />} />
+        ) : null}
+      </div>
       <Toaster />
     </div>
   )

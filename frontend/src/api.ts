@@ -37,7 +37,7 @@ async function mapboxSearch(q: string): Promise<SearchHit[]> {
   })
 }
 export interface Device { udid: string; name: string; model: string | null; ios: string; connection: "usb" | "wifi" }
-export interface RouteState { state: "playing" | "paused"; index: number; total: number; speed_kmh: number; loop: boolean; coordinates: LngLat[] }
+export interface RouteState { state: "playing" | "paused"; index: number; total: number; speed_kmh: number; loop: boolean; mode: string; coordinates: LngLat[]; now_kmh: number; stopped: boolean }
 export interface LiveState {
   phase: "disconnected" | "found" | "connecting" | "ready"
   device: Device | null
@@ -45,7 +45,8 @@ export interface LiveState {
   location: Spot | null
   route: RouteState | null
 }
-export interface Plan { coordinates: LngLat[]; distance_m: number; duration_s: number; speed_kmh: number }
+export interface RouteStart { coordinates: LngLat[]; speed_kmh: number; loop: boolean; jitter_m: number; mode: string; road_kmh: number[] | null }
+export interface Plan { coordinates: LngLat[]; distance_m: number; duration_s: number; speed_kmh: number; road_kmh: number[] | null }
 export interface SearchHit { name: string; lat: number; lon: number }
 
 export class ApiError extends Error {
@@ -80,7 +81,7 @@ export const api = {
   search: searchPlaces,
   remoteLinks: () => call<RemoteLinks>("GET", "/remote"),
   plan: (stops: LngLat[], mode: string) => call<Plan>("POST", "/route/plan", { stops, mode }),
-  startRoute: (b: { coordinates: LngLat[]; speed_kmh: number; loop: boolean; jitter_m: number }) => call<LiveState>("POST", "/route/start", b),
+  startRoute: (b: RouteStart) => call<LiveState>("POST", "/route/start", b),
   pauseRoute: () => call<LiveState>("POST", "/route/pause"),
   resumeRoute: () => call<LiveState>("POST", "/route/resume"),
   stopRoute: () => call<LiveState>("POST", "/route/stop"),

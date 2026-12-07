@@ -1,14 +1,14 @@
 import type { Map as MlMap, StyleSpecification } from "maplibre-gl"
 
-// The base map is drawn in terminal colours. With a Mapbox token the app uses Mapbox's own style, recoloured by
+// Graphite land with mint roads. With a Mapbox token the app uses Mapbox's own style, recoloured by
 // recolorMapbox(); without one it falls back to OpenFreeMap tiles (OpenMapTiles schema, no key) via buildStyle().
-// The phosphor accent never appears in the base map; it is for simulated things.
+// Pink never appears in the base map; it is the route.
 
 export interface Palette { water: string; land: string; park: string; building: string; road: string; roadMajor: string; casing: string; label: string; labelHalo: string; boundary: string }
 
 export const palettes: Record<"dark" | "light", Palette> = {
-  dark: { water: "#020405", land: "#070D10", park: "#08140F", building: "#0C1A14", road: "#123024", roadMajor: "#1D5038", casing: "#05080A", label: "#5E9C7C", labelHalo: "#05080A", boundary: "#1F5A3E" },
-  light: { water: "#C9DED2", land: "#EEF5F0", park: "#DCEBDF", building: "#E2ECE5", road: "#FFFFFF", roadMajor: "#FFFFFF", casing: "#B5CCBE", label: "#3F6B53", labelHalo: "#EEF5F0", boundary: "#8FB5A0" },
+  dark: { water: "#101113", land: "#1B1C1F", park: "#1E2422", building: "#24262A", road: "#3E9C74", roadMajor: "#7CEBB5", casing: "#1B1C1F", label: "#D7D9DC", labelHalo: "#1B1C1F", boundary: "#4A4E55" },
+  light: { water: "#C9D6E3", land: "#F2F3F5", park: "#DDEBE2", building: "#E4E6EA", road: "#9ADBB9", roadMajor: "#3FBF85", casing: "#F2F3F5", label: "#3A3D42", labelHalo: "#F2F3F5", boundary: "#A9ADB5" },
 }
 
 const roadWidth = (base: number) => ["interpolate", ["exponential", 1.5], ["zoom"], 6, base * 0.3, 12, base, 18, base * 8] as any

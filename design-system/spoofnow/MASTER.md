@@ -1,5 +1,14 @@
 # SpoofNow design system (MASTER)
 
+> **Revision 3 (2026-12-07, Alex sent a reference screenshot).** Replaces the terminal look. Soft dark map app:
+> Poppins; graphite chrome (`#17181B` page, `#232528` panels, hairline `#393C42`, text `#F2F3F5` / muted `#9A9EA6`);
+> frosted floating panels (`.glass`), pills everywhere. Map: graphite land, **mint roads** (`#7CEBB5` major, `#3E9C74`
+> minor), **pink route** `#E57AA8`; the phone is a mint dot with a white rim. Layout: device pill top-left, search
+> centred, Static/Route toggle top-right, panel on the right (Saved/History in the Static panel header), round zoom +
+> locate buttons mid-left, settings bottom-left, one main action pill bottom-centre ("Start route ▾" with scheduling
+> in the ▾ menu), which becomes the playback bar (live speed / "Stopped", time left) while a route plays.
+> Rev 2 below is history.
+
 > **Revision 2 (2026-12-05, Alex asked for "hacker vibes" + Mapbox).** The chart identity below is superseded by a
 > terminal/HUD look: JetBrains Mono everywhere; dark = phosphor green `#3DFF8F` on `#05080A` (panels `#0A1216`,
 > hairlines `#16352A`, text `#C6F6D9` / muted `#5E9C7C`), cyan `#5CE1FF` for link status, amber/red for warn/error;

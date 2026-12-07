@@ -1,10 +1,10 @@
 /**
  * Place search. Adapted from the 21st.dev "Command Palette" (ebnsina): same combobox + listbox semantics,
  * aria-activedescendant, wrap-around arrows and ⌘K, but inline at the top of the map and fed by Nominatim
- * (debounced 400 ms; the backend keeps it to 1 request/s). Restyled to the chart tokens.
+ * (debounced 400 ms; the backend keeps it to 1 request/s). Restyled as a frosted pill.
  */
 import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type KeyboardEvent } from "react"
-import { Crosshair, LoaderCircle, MapPin } from "lucide-react"
+import { Crosshair, LoaderCircle, MapPin, Search } from "lucide-react"
 import { api, parseCoords, fmtCoord, type Spot } from "@/api"
 import { copy } from "@/copy"
 import { cn } from "@/lib/utils"
@@ -73,8 +73,8 @@ export const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar({
 
   return (
     <div className="relative w-full">
-      <div className="hud flex h-11 items-center gap-2 rounded-sm border border-contour bg-shoal/95 px-3 backdrop-blur-sm focus-within:border-overprint">
-        <span className="glow shrink-0 text-body font-bold text-overprint" aria-hidden>›</span>
+      <div className="glass flex h-12 items-center gap-3 rounded-full px-5 focus-within:border-overprint/60">
+        <Search className="size-5 shrink-0 text-ink" aria-hidden />
         <input
           ref={input}
           value={q}
@@ -95,11 +95,11 @@ export const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar({
           className="h-full min-w-0 flex-1 bg-transparent text-body text-ink outline-none placeholder:text-ink-muted"
           style={{ outline: "none" }}
         />
-        {busy ? <LoaderCircle className="size-4 animate-spin text-ink-muted" aria-hidden /> : <kbd className="hidden rounded border border-contour px-1.5 text-small text-ink-muted sm:inline">{copy.shortcuts.search}</kbd>}
+        {busy ? <LoaderCircle className="size-4 animate-spin text-ink-muted" aria-hidden /> : <kbd className="hidden rounded-md border border-contour px-1.5 text-small text-ink-muted sm:inline">{copy.shortcuts.search}</kbd>}
       </div>
 
       {showList && (
-        <div className="absolute inset-x-0 top-12 z-20 overflow-hidden rounded-sm border border-contour bg-shoal">
+        <div className="glass absolute inset-x-0 top-14 z-20 overflow-hidden rounded-2xl">
           <div id={`${id}-list`} role="listbox" aria-label={copy.search.label} className="max-h-80 overflow-y-auto py-1">
             {hits.map((h, i) => (
               <div
@@ -110,7 +110,7 @@ export const SearchBar = forwardRef<SearchBarHandle, Props>(function SearchBar({
                 onPointerMove={() => setActive(i)}
                 onPointerDown={(e) => e.preventDefault()}
                 onClick={() => choose(h)}
-                className={cn("flex cursor-pointer items-start gap-2.5 border-l-2 border-transparent px-3 py-2", i === active && "border-overprint bg-muted")}
+                className={cn("flex cursor-pointer items-start gap-3 px-4 py-2.5", i === active && "bg-ink/8")}
               >
                 {h.name ? <MapPin className="mt-0.5 size-4 shrink-0 text-ink-muted" aria-hidden /> : <Crosshair className="mt-0.5 size-4 shrink-0 text-ink-muted" aria-hidden />}
                 <span className="min-w-0">

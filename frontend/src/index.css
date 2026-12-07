@@ -1,26 +1,26 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource/jetbrains-mono/400.css";
-@import "@fontsource/jetbrains-mono/500.css";
-@import "@fontsource/jetbrains-mono/700.css";
+@import "@fontsource/poppins/400.css";
+@import "@fontsource/poppins/500.css";
+@import "@fontsource/poppins/600.css";
 
 @custom-variant dark (&:is(.dark *));
 
-/* SpoofNow "terminal" tokens (design-system/spoofnow/MASTER.md). Phosphor green = simulated; cyan = link status.
-   Light = green-on-paper printout, .dark = terminal (default). */
+/* SpoofNow rev 3 (design-system/spoofnow/MASTER.md): soft dark map app. Graphite chrome, frosted floating panels,
+   pill controls, Poppins. Mint = the road network and "ready"; pink = the route the phone will travel. */
 :root {
-  --deep: #E6EFE9;
-  --shoal: #F5FAF6;
-  --contour: #B9D2C3;
-  --ink: #0B2A1A;
-  --ink-muted: #3E6A52;
-  --overprint: #00894A;
+  --deep: #ECEDEF;
+  --shoal: #FFFFFF;
+  --contour: #D9DBDF;
+  --ink: #17181B;
+  --ink-muted: #6B6F78;
+  --overprint: #12A06A;
   --on-overprint: #FFFFFF;
-  --ready: #00718F;
-  --warn: #8A5A00;
-  --error: #C41E3A;
-  --glow: transparent;
+  --route: #D9468A;
+  --ready: #12A06A;
+  --warn: #B26B00;
+  --error: #D12F4E;
 
   --background: var(--deep);
   --foreground: var(--ink);
@@ -32,7 +32,7 @@
   --primary-foreground: var(--on-overprint);
   --secondary: color-mix(in oklab, var(--contour) 45%, var(--shoal));
   --secondary-foreground: var(--ink);
-  --muted: color-mix(in oklab, var(--contour) 35%, var(--shoal));
+  --muted: color-mix(in oklab, var(--contour) 45%, var(--shoal));
   --muted-foreground: var(--ink-muted);
   --accent: color-mix(in oklab, var(--contour) 40%, var(--shoal));
   --accent-foreground: var(--ink);
@@ -40,26 +40,26 @@
   --border: var(--contour);
   --input: var(--contour);
   --ring: var(--overprint);
-  --radius: 0.2rem;
+  --radius: 0.875rem;
 }
 
 .dark {
-  --deep: #05080A;
-  --shoal: #0A1216;
-  --contour: #16352A;
-  --ink: #C6F6D9;
-  --ink-muted: #5E9C7C;
-  --overprint: #3DFF8F;
-  --on-overprint: #03140B;
-  --ready: #5CE1FF;
+  --deep: #17181B;
+  --shoal: #232528;
+  --contour: #393C42;
+  --ink: #F2F3F5;
+  --ink-muted: #9A9EA6;
+  --overprint: #6FE3A8;
+  --on-overprint: #0B1F16;
+  --route: #E57AA8;
+  --ready: #6FE3A8;
   --warn: #FFB547;
-  --error: #FF4D6A;
-  --glow: color-mix(in oklab, var(--overprint) 55%, transparent);
+  --error: #FF5C7A;
 }
 
 @theme inline {
-  --font-sans: "JetBrains Mono", ui-monospace, monospace;
-  --font-heading: "JetBrains Mono", ui-monospace, monospace;
+  --font-sans: "Poppins", ui-sans-serif, system-ui, sans-serif;
+  --font-heading: "Poppins", ui-sans-serif, system-ui, sans-serif;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -85,24 +85,24 @@
   --color-ink-muted: var(--ink-muted);
   --color-overprint: var(--overprint);
   --color-on-overprint: var(--on-overprint);
+  --color-route: var(--route);
   --color-ready: var(--ready);
   --color-warn: var(--warn);
   --color-error: var(--error);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
+  --radius-sm: calc(var(--radius) * 0.5);
+  --radius-md: calc(var(--radius) * 0.75);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) * 1.4);
-  /* type scale (mono runs wide, so one step smaller than a proportional face) */
   --text-display: 24px;
-  --text-display--line-height: 30px;
-  --text-title: 17px;
-  --text-title--line-height: 24px;
-  --text-body: 14px;
-  --text-body--line-height: 21px;
-  --text-label: 12.5px;
-  --text-label--line-height: 18px;
-  --text-small: 11.5px;
-  --text-small--line-height: 16px;
+  --text-display--line-height: 32px;
+  --text-title: 18px;
+  --text-title--line-height: 26px;
+  --text-body: 15px;
+  --text-body--line-height: 22px;
+  --text-label: 14px;
+  --text-label--line-height: 20px;
+  --text-small: 12.5px;
+  --text-small--line-height: 18px;
 }
 
 @layer base {
@@ -115,74 +115,45 @@
   ::selection { background: var(--overprint); color: var(--on-overprint); }
 }
 
-/* phosphor glow, dark only */
-.glow { text-shadow: 0 0 14px var(--glow); }
-.glow-box { box-shadow: 0 0 0 1px var(--overprint), 0 0 18px -4px var(--glow); }
-
-/* CRT scanlines over everything (static, so nothing to reduce for motion) */
-.dark .scanlines::after {
-  content: ""; position: fixed; inset: 0; z-index: 60; pointer-events: none;
-  background: repeating-linear-gradient(to bottom, rgba(0,0,0,.22) 0 1px, transparent 1px 3px);
-  opacity: .35;
+/* floating chrome over the map: frosted, rounded, hairline edge */
+.glass {
+  background: color-mix(in oklab, var(--shoal) 82%, transparent);
+  border: 1px solid color-mix(in oklab, var(--ink) 10%, transparent);
+  backdrop-filter: blur(18px) saturate(1.2);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  box-shadow: 0 8px 30px -12px rgb(0 0 0 / .45);
 }
 
-/* HUD grid over the map */
-.hud-grid {
-  position: absolute; inset: 0; pointer-events: none;
-  background-image:
-    linear-gradient(to right, color-mix(in oklab, var(--overprint) 7%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in oklab, var(--overprint) 7%, transparent) 1px, transparent 1px);
-  background-size: 72px 72px;
+/* round map buttons on the left */
+.map-btn {
+  display: grid; place-items: center; width: 44px; height: 44px; border-radius: 9999px; cursor: pointer;
+  color: var(--ink); transition: background-color .15s;
 }
+.map-btn:hover { background: color-mix(in oklab, var(--shoal) 100%, var(--ink) 8%); }
 
-/* corner ticks on panels */
-.hud { position: relative; }
-.hud::before {
-  content: ""; position: absolute; inset: -1px; pointer-events: none;
-  --t: var(--ink-muted);
-  background:
-    linear-gradient(var(--t), var(--t)) top left / 12px 1px no-repeat,
-    linear-gradient(var(--t), var(--t)) top left / 1px 12px no-repeat,
-    linear-gradient(var(--t), var(--t)) top right / 12px 1px no-repeat,
-    linear-gradient(var(--t), var(--t)) top right / 1px 12px no-repeat,
-    linear-gradient(var(--t), var(--t)) bottom left / 12px 1px no-repeat,
-    linear-gradient(var(--t), var(--t)) bottom left / 1px 12px no-repeat,
-    linear-gradient(var(--t), var(--t)) bottom right / 12px 1px no-repeat,
-    linear-gradient(var(--t), var(--t)) bottom right / 1px 12px no-repeat;
-}
-
-/* ---- the change-location moment: the reticle locks on ---- */
+/* ---- the phone's simulated position: mint dot, rings ripple once when it lands ---- */
 .sn-pin { width: 44px; height: 44px; position: relative; pointer-events: none; }
-.sn-pin svg { position: absolute; inset: 0; overflow: visible; filter: drop-shadow(0 0 6px var(--glow)); }
-.sn-pin.drop svg { animation: sn-lock 260ms cubic-bezier(.2,.9,.3,1.1) both; }
+.sn-pin svg { position: absolute; inset: 0; overflow: visible; }
+.sn-pin.drop svg { animation: sn-land 320ms cubic-bezier(.2,.9,.3,1.2) both; }
 .sn-ring {
-  position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px;
-  border: 1px solid var(--overprint); opacity: 0; pointer-events: none;
+  position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 9999px;
+  border: 2px solid var(--overprint); opacity: 0; pointer-events: none;
 }
 .sn-pin.drop .sn-ring { animation: sn-ripple 750ms ease-out both; }
 .sn-pin.drop .sn-ring:nth-child(3) { animation-delay: 120ms; }
 .sn-pin.drop .sn-ring:nth-child(4) { animation-delay: 240ms; }
-@keyframes sn-lock { 0% { transform: scale(2.2) rotate(45deg); opacity: 0; } 70% { opacity: 1; } 100% { transform: none; opacity: 1; } }
-@keyframes sn-ripple { from { transform: scale(.5); opacity: .9; } to { transform: scale(5); opacity: 0; } }
+@keyframes sn-land { 0% { transform: scale(1.8); opacity: 0; } 100% { transform: none; opacity: 1; } }
+@keyframes sn-ripple { from { transform: scale(.5); opacity: .9; } to { transform: scale(4); opacity: 0; } }
 
+/* route stop badges (map markers and the panel list): S, 2, 3 … E */
 .sn-stop {
-  width: 22px; height: 22px; display: grid; place-items: center;
-  background: var(--shoal); color: var(--ink); border: 1px solid var(--ink-muted);
-  font: 700 11px/1 var(--font-sans);
+  width: 26px; height: 26px; display: grid; place-items: center; border-radius: 9999px;
+  background: #3A3D42; color: #F2F3F5; border: 1.5px solid #6B6F78;
+  font: 600 12px/1 var(--font-sans);
 }
 
 .maplibregl-ctrl-attrib, .mapboxgl-ctrl-attrib { font-size: 10px; font-family: var(--font-sans); background: color-mix(in oklab, var(--shoal) 85%, transparent) !important; color: var(--ink-muted); }
 .maplibregl-ctrl-attrib a, .mapboxgl-ctrl-attrib a { color: var(--ink-muted); }
-.maplibregl-ctrl-group, .mapboxgl-ctrl-group { background: var(--shoal) !important; border: 1px solid var(--contour); border-radius: 2px !important; box-shadow: none !important; }
-.maplibregl-ctrl-group button + button, .mapboxgl-ctrl-group button + button { border-top-color: var(--contour) !important; }
-.maplibregl-ctrl button:focus-visible, .maplibregl-ctrl summary:focus-visible,
-.mapboxgl-ctrl button:focus-visible { outline: 2px solid var(--overprint) !important; outline-offset: 1px; box-shadow: none !important; }
-.dark .maplibregl-ctrl-icon, .dark .mapboxgl-ctrl-icon { filter: invert(.8) sepia(1) hue-rotate(80deg) saturate(2); }
-
-/* small windows: the sidebar becomes a bottom sheet; zoom by scroll or pinch instead of buttons */
-@media (max-width: 760px) {
-  .maplibregl-ctrl-bottom-right .maplibregl-ctrl-group, .mapboxgl-ctrl-bottom-right .mapboxgl-ctrl-group { display: none; }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .sn-pin.drop svg, .sn-pin.drop .sn-ring { animation: none; }

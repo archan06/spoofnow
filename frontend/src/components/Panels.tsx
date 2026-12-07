@@ -1,14 +1,16 @@
 import { useEffect, useState, type ReactNode } from "react"
 import QRCode from "qrcode"
-import { Bike, Car, Check, Clock, Copy, Footprints, Pause, Pencil, Play, Settings as Gear, Square, Trash2, X } from "lucide-react"
-import { api, fmtCoord, type HistoryItem, type LiveState, type Place, type Plan, type RemoteLinks, type Schedule, type Settings, type Spot } from "@/api"
+import { Bike, Car, Check, ChevronDown, Clock, Copy, Footprints, Info, Pause, Pencil, Play, Plus, Square, Trash2, X } from "lucide-react"
+import { api, fmtCoord, type HistoryItem, type LiveState, type Place, type Plan, type RemoteLinks, type RouteState, type Schedule, type Settings, type Spot } from "@/api"
 import { copy, errorText } from "@/copy"
+import { stopLabel } from "@/components/MapView"
 import { Button } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { cn } from "@/lib/utils"
 
 export type Mode = "walk" | "cycle" | "drive"
+export type EndAction = "stay" | "reset"
 
 // ---- formatting ----
 const KM_PER_MI = 1.609344
@@ -26,14 +28,29 @@ const placeTitle = (s: Spot) => s.name?.split(",")[0] ?? fmtCoord(s)
 const placeSub = (s: Spot) => (s.name ? s.name.split(",").slice(1).join(",").trim() : "")
 
 function Empty({ children }: { children: ReactNode }) {
-  return <p className="px-1 py-6 text-body text-ink-muted">{children}</p>
+  return <p className="py-4 text-body text-ink-muted">{children}</p>
 }
 
-function Toggle({ checked, onChange, children }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode }) {
+/** ⓘ with its explanation as a tooltip and as the accessible name. */
+function Hint({ text }: { text: string }) {
   return (
-    <label className="flex cursor-pointer items-center gap-2.5 py-1 text-label text-ink">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="size-4 accent-[var(--overprint)]" />
-      {children}
+    <button type="button" title={text} aria-label={text} className="cursor-help text-ink-muted hover:text-ink">
+      <Info className="size-4" aria-hidden />
+    </button>
+  )
+}
+
+/** A label row with a switch on the right; the whole row toggles it. */
+function Toggle({ checked, onChange, children, hint }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode; hint?: string }) {
+  return (
+    <label className="flex cursor-pointer items-center gap-2 py-1 text-body">
+      <span className={hint ? "text-ink-muted" : "text-ink"}>{children}</span>
+      {hint && <Hint text={hint} />}
+      <span className="relative ml-auto inline-flex shrink-0">
+        <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} className="peer sr-only" />
+        <span className="h-7 w-12 rounded-full bg-ink/20 transition-colors peer-checked:bg-overprint peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-overprint" />
+        <span className="absolute top-1 left-1 size-5 rounded-full bg-white shadow transition-transform peer-checked:translate-x-5 motion-reduce:transition-none" />
+      </span>
     </label>
   )
 }
@@ -43,10 +60,8 @@ export function LocationPanel(p: {
   selected: Spot | null
   live: LiveState
   busy: boolean
-  onChange: () => void
   onRestore: () => void
   onSave: (s: Spot) => void
-  onSchedule: (at: number) => void
 }) {
   const [copied, setCopied] = useState(false)
   const shown = p.selected ?? p.live.location
@@ -57,71 +72,47 @@ export function LocationPanel(p: {
     setCopied(true)
     setTimeout(() => setCopied(false), 1500)
   }
+  if (!shown) return <div className="px-5 pb-4"><Empty>{copy.location.empty}</Empty></div>
   return (
-    <div className="flex flex-col gap-4">
-      {shown ? (
-        <div>
-          <p className="text-small text-ink-muted">{isLive ? copy.location.current : copy.location.selected}</p>
-          {shown.name && <h2 className="mt-1 font-heading text-title font-semibold text-ink">{placeTitle(shown)}</h2>}
-          {placeSub(shown) && <p className="truncate text-label text-ink-muted">{placeSub(shown)}</p>}
-          <p className={cn("mt-3 font-heading text-display font-bold tabular", isLive ? "glow text-overprint" : "text-ink")}>
-            {shown.lat.toFixed(5)}, {shown.lon.toFixed(5)}
-          </p>
-          <div className="mt-3 flex gap-2">
-            <Button variant="outline" size="lg" onClick={() => p.onSave(shown)}>{copy.location.save}</Button>
-            <Button variant="ghost" size="lg" onClick={copyCoords} aria-label={copy.location.copy}>
-              {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-              {copied ? copy.location.copied : copy.location.copy}
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <Empty>{copy.location.empty}</Empty>
-      )}
-
-      <div className="flex flex-col gap-2">
-        {p.selected && (
-          <Button size="lg" className="glow-box h-11 justify-between px-4 text-body font-bold" disabled={p.busy} onClick={p.onChange}>
-            {p.busy ? copy.location.working : copy.location.change}
-            <kbd className="text-small font-medium opacity-80">{copy.shortcuts.change}</kbd>
-          </Button>
-        )}
-        {p.selected && <SchedulePicker onSchedule={p.onSchedule} />}
-        {p.live.location && (
-          <Button variant="ghost" size="lg" className="text-ink" onClick={p.onRestore} disabled={p.busy}>{copy.location.restore}</Button>
-        )}
+    <div className="flex flex-col gap-4 px-5 pt-1 pb-5">
+      <div>
+        <p className={cn("text-label", isLive ? "text-overprint" : "text-ink-muted")}>{isLive ? copy.location.current : copy.location.selected}</p>
+        {shown.name && <h3 className="mt-1 text-title font-medium text-ink">{placeTitle(shown)}</h3>}
+        {placeSub(shown) && <p className="truncate text-label text-ink-muted">{placeSub(shown)}</p>}
+        <p className="mt-2 text-body text-ink tabular">{shown.lat.toFixed(5)}, {shown.lon.toFixed(5)}</p>
       </div>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" size="lg" className="rounded-full px-4" onClick={() => p.onSave(shown)}>{copy.location.save}</Button>
+        <Button variant="ghost" size="lg" className="rounded-full px-4" onClick={copyCoords} aria-label={copy.location.copy}>
+          {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
+          {copied ? copy.location.copied : copy.location.copy}
+        </Button>
+      </div>
+      {p.live.location && (
+        <Button variant="ghost" size="lg" className="justify-start rounded-full px-4 text-ink-muted" onClick={p.onRestore} disabled={p.busy}>{copy.location.restore}</Button>
+      )}
     </div>
   )
 }
 
-// ---- Schedule ----
-export function SchedulePicker({ onSchedule }: { onSchedule: (at: number) => void }) {
-  const [open, setOpen] = useState(false)
+// ---- Schedule (lives in the bottom button's ▾ menu) ----
+export function SchedulePicker({ onSchedule, onClose }: { onSchedule: (at: number) => void; onClose: () => void }) {
   const [value, setValue] = useState("")
   const [error, setError] = useState("")
-  if (!open)
-    return (
-      <Button variant="ghost" size="lg" className="text-ink-muted" onClick={() => setOpen(true)}>
-        <Clock aria-hidden /> {copy.schedule.open}
-      </Button>
-    )
   const submit = () => {
     const at = new Date(value).getTime() / 1000
     if (!value || at <= Date.now() / 1000) return setError(copy.schedule.pastTime)
     onSchedule(at)
-    setOpen(false)
-    setValue("")
-    setError("")
+    onClose()
   }
   return (
-    <div className="flex flex-col gap-1.5 rounded-md border border-contour p-2">
-      <label className="text-label text-ink-muted" htmlFor="sn-when">{copy.schedule.label}</label>
+    <div className="flex flex-col gap-2">
+      <label className="text-label text-ink-muted" htmlFor="sn-when">{copy.schedule.open}</label>
       <div className="flex gap-2">
-        <input id="sn-when" type="datetime-local" value={value} onChange={(e) => setValue(e.target.value)} aria-invalid={!!error}
-          className="h-9 min-w-0 flex-1 rounded-md border border-contour bg-deep px-2 text-label text-ink dark:[color-scheme:dark]" />
-        <Button variant="outline" size="lg" onClick={submit}>{copy.schedule.confirm}</Button>
-        <Button variant="ghost" size="icon-lg" onClick={() => setOpen(false)} aria-label={copy.saved.cancel}><X aria-hidden /></Button>
+        <input id="sn-when" type="datetime-local" value={value} onChange={(e) => setValue(e.target.value)} aria-invalid={!!error} autoFocus
+          className="h-9 min-w-0 flex-1 rounded-md border border-contour bg-deep/60 px-2 text-label text-ink dark:[color-scheme:dark]" />
+        <Button variant="outline" size="lg" className="rounded-full" onClick={submit}>{copy.schedule.confirm}</Button>
+        <Button variant="ghost" size="icon-lg" className="rounded-full" onClick={onClose} aria-label={copy.saved.cancel}><X aria-hidden /></Button>
       </div>
       {error && <p className="text-small text-error">{error}</p>}
     </div>
@@ -140,95 +131,121 @@ export function RoutePanel(p: {
   setLoop: (v: boolean) => void
   jitter: boolean
   setJitter: (v: boolean) => void
+  endAction: EndAction
+  setEndAction: (v: EndAction) => void
   plan: Plan | null
   planning: boolean
   planError: string
   units: Settings["units"]
   live: LiveState
-  onStart: () => void
-  onPause: () => void
-  onResume: () => void
-  onStop: () => void
-  onSchedule: (at: number) => void
+  onAddStop: () => void
 }) {
   const r = p.live.route
+  const n = p.stops.length
   const modes = [
-    { value: "walk" as const, label: copy.route.walk, icon: Footprints },
-    { value: "cycle" as const, label: copy.route.cycle, icon: Bike },
-    { value: "drive" as const, label: copy.route.drive, icon: Car },
+    { value: "walk" as const, label: copy.route.walk, icon: Footprints, iconOnly: true },
+    { value: "cycle" as const, label: copy.route.cycle, icon: Bike, iconOnly: true },
+    { value: "drive" as const, label: copy.route.drive, icon: Car, iconOnly: true },
   ]
-  const total = p.plan?.distance_m ?? 0
-  const frac = r ? r.index / Math.max(1, r.total - 1) : 0
+  // driving: the router's time already includes lights and turns at its own average; others: distance at the pace
+  const tripS = !p.plan ? 0 : p.mode === "drive" ? p.plan.duration_s * (p.plan.speed_kmh / p.speed) : p.plan.distance_m / (p.speed / 3.6)
+  const trip = p.planning ? copy.route.planning : p.plan ? copy.route.tripValue(fmtTime(tripS), fmtDist(p.plan.distance_m, p.units)) : "–"
   return (
-    <div className="flex flex-col gap-4">
-      <div>
-        <h2 className="mb-1 text-label font-medium text-ink-muted">{copy.route.stops}</h2>
-        {p.stops.length === 0 ? (
-          <Empty>{copy.route.empty}</Empty>
-        ) : (
-          <ol className="divide-y divide-contour">
-            {p.stops.map((s, i) => (
-              <li key={i} className="flex items-center gap-3 py-2">
-                <span className="sn-stop shrink-0" aria-hidden>{String.fromCharCode(65 + (i % 26))}</span>
-                <span className="min-w-0 flex-1 truncate text-body">{placeTitle(s)}</span>
-                <Button variant="ghost" size="icon-sm" disabled={!!r} onClick={() => p.setStops(p.stops.filter((_, j) => j !== i))} aria-label={copy.route.removeStop(placeTitle(s))}>
-                  <X aria-hidden />
-                </Button>
-              </li>
-            ))}
-          </ol>
-        )}
-        {p.stops.length === 1 && <p className="text-label text-ink-muted">{copy.route.empty}</p>}
-      </div>
+    <div className="flex flex-col">
+      <ol className="flex flex-col px-5 pb-2">
+        {p.stops.map((s, i) => (
+          <li key={i} className="group relative flex items-center gap-4 py-2">
+            {i < n - 1 && <span className="absolute top-[38px] -bottom-[14px] left-[12.5px] w-px bg-contour" aria-hidden />}
+            <span className="sn-stop shrink-0" aria-hidden>{stopLabel(i, n)}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-body font-medium text-ink">{placeTitle(s)}</span>
+              <span className="block text-label text-ink-muted">{copy.route.stopRole(i, n)}</span>
+            </span>
+            {!r && (
+              <Button variant="ghost" size="icon-sm" className="rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                onClick={() => p.setStops(p.stops.filter((_, j) => j !== i))} aria-label={copy.route.removeStop(placeTitle(s))}>
+                <X aria-hidden />
+              </Button>
+            )}
+          </li>
+        ))}
+        <li>
+          <button type="button" disabled={!!r} onClick={p.onAddStop}
+            className="flex w-full cursor-pointer items-center gap-4 py-2 text-left text-body text-ink hover:text-overprint disabled:cursor-default disabled:opacity-50">
+            <span className="grid size-[26px] place-items-center rounded-full border border-dashed border-ink-muted"><Plus className="size-4" aria-hidden /></span>
+            {n === 0 ? copy.route.addFirst : copy.route.addStop}
+          </button>
+        </li>
+      </ol>
+      {n < 2 && <p className="px-5 pb-3 text-label text-ink-muted">{copy.route.empty}</p>}
 
-      <fieldset disabled={!!r} className="flex flex-col gap-3 disabled:opacity-60">
-        <SegmentedControl label={copy.route.mode} options={modes} value={p.mode} onValueChange={p.setMode} fullWidth />
+      <fieldset disabled={!!r} className="flex flex-col gap-4 border-t border-contour px-5 py-5 disabled:opacity-60">
         <div>
-          <div className="mb-2 flex items-center justify-between">
-            <label id="sn-speed" className="text-label text-ink-muted">{copy.route.speed}</label>
-            <output className="text-label font-semibold text-ink tabular" htmlFor="sn-speed">{fmtSpeed(p.speed, p.units)}</output>
+          <div className="mb-3 flex items-center gap-2">
+            <span id="sn-speed" className="text-body text-ink-muted">{copy.route.speed}</span>
+            <SegmentedControl label={copy.route.mode} options={modes} value={p.mode} onValueChange={p.setMode} className="p-0.5" />
+            <Hint text={p.mode === "drive" ? copy.route.speedHintDrive : copy.route.speedHint} />
+            <output className="ml-auto text-body font-medium text-ink tabular" htmlFor="sn-speed">{fmtSpeed(p.speed, p.units)}</output>
           </div>
-          <Slider aria-labelledby="sn-speed" min={1} max={150} step={1} value={[p.speed]} onValueChange={(v) => p.setSpeed(Array.isArray(v) ? v[0] : v)} />
+          <Slider aria-labelledby="sn-speed" min={1} max={p.mode === "walk" ? 20 : p.mode === "cycle" ? 50 : 160} step={1} value={[p.speed]} onValueChange={(v) => p.setSpeed(Array.isArray(v) ? v[0] : v)} />
         </div>
-        <div>
-          <Toggle checked={p.loop} onChange={p.setLoop}>{copy.route.loop}</Toggle>
-          <Toggle checked={p.jitter} onChange={p.setJitter}>{copy.route.jitter}</Toggle>
+        <Toggle checked={p.loop} onChange={p.setLoop} hint={copy.route.roundTripHint}>{copy.route.roundTrip}</Toggle>
+        <Toggle checked={p.jitter} onChange={p.setJitter} hint={copy.route.driftHint}>{copy.route.drift}</Toggle>
+        <div className="flex items-center gap-2">
+          <span className="text-body text-ink-muted">{copy.route.atEnd}</span>
+          <Hint text={copy.route.atEndHint} />
+          <SegmentedControl label={copy.route.atEnd} className="ml-auto" value={p.endAction} onValueChange={p.setEndAction}
+            options={[{ value: "stay", label: copy.route.stay }, { value: "reset", label: copy.route.reset }]} />
+        </div>
+        <div className="flex items-center justify-between gap-3 text-body">
+          <span className="text-ink-muted">{copy.route.trip}</span>
+          <span className={cn("font-medium tabular", p.planError ? "text-error" : "text-ink")}>{p.planError || trip}</span>
         </div>
       </fieldset>
+    </div>
+  )
+}
 
-      {p.planning && <p className="text-label text-ink-muted">{copy.route.planning}</p>}
-      {p.planError && <p className="text-label text-error">{p.planError}</p>}
-      {p.plan && !r && !p.planning && (
-        <p className="text-label text-ink tabular">{copy.route.summary(fmtDist(total, p.units), fmtTime(total / (p.speed / 3.6)))}</p>
-      )}
+// ---- Bottom centre: the main action, with a ▾ menu for scheduling ----
+export function ActionPill({ label, disabled, onClick, menu }: { label: string; disabled?: boolean; onClick: () => void; menu: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="relative">
+      {open && <div className="glass absolute bottom-[68px] left-1/2 w-[min(360px,calc(100vw-32px))] -translate-x-1/2 rounded-2xl p-4">{menu(() => setOpen(false))}</div>}
+      <div className="glass flex h-14 items-center rounded-full">
+        <button type="button" disabled={disabled} onClick={onClick}
+          className="h-full cursor-pointer rounded-l-full pr-6 pl-8 whitespace-nowrap text-title font-medium text-ink hover:text-overprint disabled:cursor-default disabled:text-ink-muted">
+          {label}
+        </button>
+        <span className="h-6 w-px bg-contour" aria-hidden />
+        <button type="button" disabled={disabled} onClick={() => setOpen((o) => !o)} aria-label={copy.route.more} aria-expanded={open}
+          className="h-full cursor-pointer rounded-r-full pr-6 pl-4 text-ink-muted hover:text-ink disabled:cursor-default disabled:opacity-60">
+          <ChevronDown className={cn("size-5 transition-transform", open && "rotate-180")} aria-hidden />
+        </button>
+      </div>
+    </div>
+  )
+}
 
-      {r ? (
-        <div className="flex flex-col gap-2">
-          <p className="text-label text-ink tabular">
-            {copy.route.progress(fmtDist(total * frac, p.units), fmtDist(total, p.units), fmtTime(Math.max(0, r.total - r.index)))}
-          </p>
-          <div className="h-1.5 overflow-hidden bg-contour" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(frac * 100)}>
-            <div className="glow-box h-full bg-overprint transition-[width] duration-1000 ease-linear motion-reduce:transition-none" style={{ width: `${frac * 100}%` }} />
-          </div>
-          <div className="mt-1 flex gap-2">
-            {r.state === "playing" ? (
-              <Button size="lg" variant="outline" className="h-11 flex-1" onClick={p.onPause}><Pause aria-hidden /> {copy.route.pause}</Button>
-            ) : (
-              <Button size="lg" className="h-11 flex-1" onClick={p.onResume}><Play aria-hidden /> {copy.route.resume}</Button>
-            )}
-            <Button size="lg" variant="ghost" className="h-11" onClick={p.onStop}><Square aria-hidden /> {copy.route.stop}</Button>
-          </div>
+/** While a route plays: pause/resume, live speed (or "Stopped"), time left, stop. */
+export function PlaybackBar({ r, units, onPause, onResume, onStop }: { r: RouteState; units: Settings["units"]; onPause: () => void; onResume: () => void; onStop: () => void }) {
+  const frac = r.index / Math.max(1, r.total - 1)
+  const playing = r.state === "playing"
+  return (
+    <div className="glass flex h-16 w-[min(520px,calc(100vw-32px))] items-center gap-4 rounded-full pr-3 pl-3">
+      <Button size="icon-lg" className="size-11 rounded-full" onClick={playing ? onPause : onResume} aria-label={playing ? copy.route.pause : copy.route.resume}>
+        {playing ? <Pause aria-hidden /> : <Play aria-hidden />}
+      </Button>
+      <div className="w-24 shrink-0" role="status" aria-live="polite">
+        <p className={cn("text-title leading-tight font-medium tabular", r.stopped ? "text-warn" : "text-ink")}>{r.stopped ? copy.route.stoppedNow : fmtSpeed(r.now_kmh, units)}</p>
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="h-1.5 overflow-hidden rounded-full bg-contour" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(frac * 100)}>
+          <div className="h-full rounded-full bg-route transition-[width] duration-1000 ease-linear motion-reduce:transition-none" style={{ width: `${frac * 100}%` }} />
         </div>
-      ) : (
-        <div className="flex flex-col gap-2">
-          <Button size="lg" className="glow-box h-11 justify-between px-4 text-body font-bold" disabled={!p.plan || p.planning} onClick={p.onStart}>
-            {copy.route.start}
-            <kbd className="text-small font-medium opacity-80">{copy.shortcuts.change}</kbd>
-          </Button>
-          {p.plan && <SchedulePicker onSchedule={p.onSchedule} />}
-          {p.stops.length > 0 && <Button variant="ghost" size="lg" className="text-ink-muted" onClick={() => p.setStops([])}>{copy.route.clear}</Button>}
-        </div>
-      )}
+        <p className="mt-1 text-small text-ink-muted tabular">{copy.route.left(fmtTime(Math.max(0, r.total - 1 - r.index)))}</p>
+      </div>
+      <Button size="icon-lg" variant="ghost" className="size-11 rounded-full" onClick={onStop} aria-label={copy.route.stop}><Square aria-hidden /></Button>
     </div>
   )
 }
@@ -246,7 +263,7 @@ export function SavedPanel({ places, onGo, onRename, onDelete }: { places: Place
             <form className="flex flex-1 gap-1.5" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) onRename(pl, draft.trim()); setEditing(null) }}>
               <input autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} aria-label={copy.saved.renameLabel(pl.name)}
                 onKeyDown={(e) => e.key === "Escape" && setEditing(null)}
-                className="h-9 min-w-0 flex-1 rounded-md border border-contour bg-deep px-2 text-body text-ink" />
+                className="h-9 min-w-0 flex-1 rounded-md border border-contour bg-deep/60 px-2 text-body text-ink" />
               <Button type="submit" variant="outline" size="lg">{copy.saved.save}</Button>
             </form>
           ) : (
@@ -307,8 +324,9 @@ export function HistoryPanel({ history, schedules, onPick, onClear, onCancelSche
   )
 }
 
-// ---- Device status (sidebar foot) ----
-export function DeviceStatus({ live, online, onConnect, onSettings }: { live: LiveState; online: boolean; onConnect: () => void; onSettings: () => void }) {
+// ---- Device (top-left pill; details open below it, and on their own when something needs the user) ----
+export function DevicePill({ live, online, onConnect }: { live: LiveState; online: boolean; onConnect: () => void }) {
+  const [open, setOpen] = useState(false)
   const d = live.device
   const state = !online ? copy.errors.offline
     : live.phase === "ready" ? copy.device.ready
@@ -316,30 +334,31 @@ export function DeviceStatus({ live, online, onConnect, onSettings }: { live: Li
     : live.phase === "found" ? copy.device.found
     : copy.device.disconnectedHint
   const dot = !online || live.error ? "bg-error" : live.phase === "ready" ? "bg-ready" : live.phase === "disconnected" ? "bg-ink-muted" : "bg-warn"
+  const needsUser = !online || !!live.error || live.phase === "found" || live.phase === "connecting"
   return (
-    <div className="border-t border-contour px-4 py-3">
-      <div className="flex items-start gap-3">
-        <span className={cn("mt-1.5 size-2.5 shrink-0", dot)} aria-hidden />
-        <div className="min-w-0 flex-1" role="status" aria-live="polite">
-          <p className="truncate text-label font-semibold text-ink">{d ? d.name : copy.device.disconnected}</p>
-          <p className="text-small text-ink-muted">
-            {d ? `${copy.device.ios(d.ios)}, ${d.connection === "usb" ? copy.device.usb : copy.device.wifi}. ${state}` : state}
-          </p>
-          {live.phase === "connecting" && <p className="text-small text-ink-muted">{copy.device.connectingHint}</p>}
+    <div className="relative">
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open || needsUser}
+        className="glass flex h-12 cursor-pointer items-center gap-3 rounded-full px-5 text-body font-medium text-ink">
+        <span className={cn("size-2.5 shrink-0 rounded-full", dot)} aria-hidden />
+        <span className="max-w-[180px] truncate max-[760px]:sr-only">{d ? d.name : copy.device.none}</span>
+      </button>
+      {(open || needsUser) && (
+        <div className="glass absolute top-14 left-0 z-20 w-72 rounded-2xl p-4" role="status" aria-live="polite">
+          <p className="truncate text-body font-medium text-ink">{d ? d.name : copy.device.disconnected}</p>
+          <p className="text-label text-ink-muted">{d ? `${copy.device.ios(d.ios)}, ${d.connection === "usb" ? copy.device.usb : copy.device.wifi}. ${state}` : state}</p>
+          {live.phase === "connecting" && <p className="text-label text-ink-muted">{copy.device.connectingHint}</p>}
+          {live.error && <p className="mt-2 text-label text-error" role="alert">{errorText(live.error.code, live.error.message)}</p>}
+          {live.phase === "found" && <Button variant="outline" size="lg" className="mt-3 w-full rounded-full" onClick={onConnect}>{copy.device.connect}</Button>}
         </div>
-        <Button variant="ghost" size="icon-lg" onClick={onSettings} aria-label={copy.device.settings}><Gear aria-hidden /></Button>
-      </div>
-      {live.error && <p className="mt-2 text-small text-error" role="alert">{errorText(live.error.code, live.error.message)}</p>}
-      {live.phase === "found" && <Button variant="outline" size="lg" className="mt-2 w-full" onClick={onConnect}>{copy.device.connect}</Button>}
+      )}
     </div>
   )
 }
 
 // ---- Settings ----
-export function SettingsPanel({ settings, onChange, onWifi, onClose, canWifi }: { settings: Settings; onChange: (s: Partial<Settings>) => void; onWifi: () => void; onClose: () => void; canWifi: boolean }) {
+export function SettingsPanel({ settings, onChange, onWifi, canWifi }: { settings: Settings; onChange: (s: Partial<Settings>) => void; onWifi: () => void; canWifi: boolean }) {
   return (
-    <div className="flex flex-col gap-4">
-      <h2 className="font-heading text-title font-semibold">{copy.settings.title}</h2>
+    <div className="flex flex-col gap-4 px-5 pb-5">
       <Toggle checked={settings.restore_on_quit} onChange={(v) => onChange({ restore_on_quit: v })}>{copy.settings.restoreOnQuit}</Toggle>
       <Toggle checked={settings.auto_ready} onChange={(v) => onChange({ auto_ready: v })}>{copy.settings.autoReady}</Toggle>
       <div className="flex flex-col gap-1.5">
@@ -363,7 +382,6 @@ export function SettingsPanel({ settings, onChange, onWifi, onClose, canWifi }: 
         <p className="text-small text-ink-muted">{copy.settings.wifiHint}</p>
       </div>
       <RemoteSection settings={settings} onChange={onChange} />
-      <Button size="lg" variant="ghost" onClick={onClose}>{copy.settings.close}</Button>
     </div>
   )
 }
@@ -392,7 +410,7 @@ function RemoteSection({ settings, onChange }: { settings: Settings; onChange: (
   }
   return (
     <section className="flex flex-col gap-2 border-t border-contour pt-4">
-      <h3 className="text-label font-bold uppercase tracking-wider text-ink-muted">{copy.settings.remote}</h3>
+      <h3 className="text-label font-medium text-ink-muted">{copy.settings.remote}</h3>
       <Toggle checked={settings.remote_enabled} onChange={(v) => onChange({ remote_enabled: v })}>{copy.settings.remoteToggle}</Toggle>
       {settings.remote_enabled && (links.links.length ? (
         <>
@@ -409,7 +427,7 @@ function RemoteSection({ settings, onChange }: { settings: Settings; onChange: (
       <label htmlFor="sn-phone-addr" className="mt-2 text-label text-ink-muted">{copy.settings.phoneAddress}</label>
       <div className="flex gap-2">
         <input id="sn-phone-addr" value={addr} onChange={(e) => { setAddr(e.target.value); setAddrMsg("") }} placeholder="100.x.y.z" inputMode="decimal"
-          className="h-9 min-w-0 flex-1 rounded-sm border border-contour bg-deep px-2 text-label text-ink tabular" />
+          className="h-9 min-w-0 flex-1 rounded-md border border-contour bg-deep/60 px-2 text-label text-ink tabular" />
         <Button variant="outline" size="lg" onClick={saveAddr}>{copy.settings.phoneAddressSave}</Button>
       </div>
       {addrMsg && <p className={cn("text-small", addrMsg === copy.settings.phoneAddressBad ? "text-error" : "text-ink")} role="status">{addrMsg}</p>}

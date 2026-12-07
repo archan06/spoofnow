@@ -15,9 +15,11 @@ export const copy = {
     failed: "Search isn't available right now. Check your internet connection.",
   },
 
-  tabs: { label: "Panels", location: "Location", route: "Route", saved: "Saved", history: "History" },
+  tabs: { label: "Mode", static: "Static", location: "Location", route: "Route", saved: "Saved", history: "History", back: "Back" },
 
   location: {
+    title: "Location",
+    more: "More options",
     empty: "Search for a place or click the map to drop a pin.",
     selected: "Selected spot",
     current: "Your iPhone is here",
@@ -36,18 +38,34 @@ export const copy = {
   route: {
     empty: "Add at least two stops. Search for a place or click the map.",
     stops: "Stops",
+    title: "Route",
+    preview: "Preview",
+    addStop: "Add stop",
+    addFirst: "Add a start point",
+    stopRole: (i: number, n: number) => (i === 0 ? "Start" : i === n - 1 ? "End" : `Stop ${i + 1}`),
+    speedHint: "Your cruising pace. The trip speeds up and slows down gradually, eases into turns and pauses now and then, like a real walk or ride.",
+    speedHintDrive: "Your average speed on normal roads. Fast roads go faster and side streets slower. The car slows for turns and stops at some lights, but not on highways.",
+    roundTrip: "Round trip",
+    roundTripHint: "Come back to the start and keep going until you stop it.",
+    drift: "GPS drift",
+    driftHint: "Wander a few metres around the road, like a real phone's GPS does.",
+    atEnd: "At the end",
+    atEndHint: "Stay: your iPhone stays at the last stop. Reset: your iPhone goes back to its real location.",
+    stay: "Stay",
+    reset: "Reset",
+    trip: "Trip",
+    tripValue: (time: string, dist: string) => `${time} · ${dist}`,
+    stoppedNow: "Stopped",
+    left: (time: string) => `${time} left`,
+    more: "More options",
     removeStop: (name: string) => `Remove ${name}`,
     mode: "Travel by",
     walk: "Walk",
     cycle: "Cycle",
     drive: "Drive",
     speed: "Speed",
-    loop: "Loop back to the first stop",
-    jitter: "Add small GPS jitter",
     planning: "Finding a route…",
     noRoute: "No route between these stops. Try a different travel mode or move a stop.",
-    summary: (dist: string, time: string) => `${dist}, about ${time}`,
-    progress: (done: string, total: string, left: string) => `${done} of ${total}, ${left} left`,
     start: "Start route",
     started: "Route started.",
     pause: "Pause",
@@ -55,7 +73,7 @@ export const copy = {
     stop: "Stop route",
     stopped: "Route stopped. Your iPhone stays at the last point.",
     finished: "Route finished.",
-    clear: "Clear stops",
+    clear: "Clear",
   },
 
   saved: {
@@ -90,6 +108,7 @@ export const copy = {
 
   device: {
     disconnected: "No iPhone connected",
+    none: "No device",
     disconnectedHint: "Connect it with a USB cable and unlock it.",
     found: "Connected, not ready yet",
     connecting: "Getting your iPhone ready…",
@@ -135,7 +154,7 @@ export const copy = {
     close: "Done",
   },
 
-  map: { label: "Map. Click to pick a spot.", zoomIn: "Zoom in", zoomOut: "Zoom out" },
+  map: { label: "Map. Click to pick a spot.", zoomIn: "Zoom in", zoomOut: "Zoom out", locate: "Show my iPhone's location" },
 
   shortcuts: { search: "⌘K", change: "⌘↵" },
 

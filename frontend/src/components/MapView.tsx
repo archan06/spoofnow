@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react"
 import type * as maplibregl from "maplibre-gl"
 import "maplibre-gl/dist/maplibre-gl.css"
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url"
@@ -23,11 +23,13 @@ async function loadGL(): Promise<GL> {
   return maplibre
 }
 
-/** Targeting reticle: four corner brackets round a dot. Solid = simulated, dashed = picked but not sent. */
-const reticle = (color: string, dashed = false) =>
-  `<svg viewBox="-22 -22 44 44" aria-hidden="true"><g fill="none" stroke="${color}" stroke-width="2"${dashed ? ' stroke-dasharray="3 2"' : ""}>` +
-  `<path d="M-15 -7V-15H-7M7 -15H15V-7M15 7V15H7M-7 15H-15V7"/><circle r="8" stroke-width="1" opacity=".6"/></g>` +
-  `<circle r="3" fill="${color}"/></svg>`
+/** Location dot with a soft halo. Solid = simulated, dashed ring = picked but not sent. */
+const dot = (color: string, dashed = false) =>
+  `<svg viewBox="-22 -22 44 44" aria-hidden="true">` +
+  (dashed
+    ? `<circle r="10" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="4 3"/><circle r="3" fill="${color}"/>`
+    : `<circle r="16" fill="${color}" opacity=".18"/><circle r="8" fill="${color}" stroke="#fff" stroke-width="3"/>`) +
+  `</svg>`
 
 /** Mapbox 3D: terrain, extruded buildings and a starfield sky (the "sn-" prefix keeps recolorMapbox off them). */
 function add3D(map: maplibregl.Map, theme: "dark" | "light") {
@@ -40,7 +42,7 @@ function add3D(map: maplibregl.Map, theme: "dark" | "light") {
     filter: ["==", ["get", "extrude"], "true"], minzoom: 13,
     paint: {
       "fill-extrusion-height": ["get", "height"], "fill-extrusion-base": ["get", "min_height"],
-      "fill-extrusion-opacity": 0.85, "fill-extrusion-vertical-gradient": true,
+      "fill-extrusion-opacity": 0.6,  // see-through enough that the route behind a tower still shows "fill-extrusion-vertical-gradient": true,
     },
   }, firstLabel)
   style3D(map, theme)
@@ -49,13 +51,14 @@ function add3D(map: maplibregl.Map, theme: "dark" | "light") {
 function style3D(map: maplibregl.Map, theme: "dark" | "light") {
   const m = map as any
   const dark = theme === "dark"
-  if (m.getLayer("sn-buildings-3d")) m.setPaintProperty("sn-buildings-3d", "fill-extrusion-color", dark ? "#0F2A1E" : "#D3E4D9")
+  if (m.getLayer("sn-buildings-3d")) m.setPaintProperty("sn-buildings-3d", "fill-extrusion-color", dark ? "#2A2C30" : "#E1E3E7")
   m.setFog(dark
-    ? { color: "#05080A", "high-color": "#0A2418", "horizon-blend": 0.08, "space-color": "#020405", "star-intensity": 0.6 }
-    : { color: "#EEF5F0", "high-color": "#C9DED2", "horizon-blend": 0.1, "space-color": "#E6EFE9", "star-intensity": 0 })
+    ? { color: "#1B1C1F", "high-color": "#232528", "horizon-blend": 0.08, "space-color": "#121315", "star-intensity": 0.15 }
+    : { color: "#F2F3F5", "high-color": "#DDE0E5", "horizon-blend": 0.1, "space-color": "#ECEDEF", "star-intensity": 0 })
 }
 
 export interface Arrival { from: LngLat | null; to: LngLat; key: number }
+export interface MapHandle { zoomIn: () => void; zoomOut: () => void; fit: (coords: LngLat[]) => void }
 
 interface Props {
   theme: "dark" | "light"
@@ -86,7 +89,10 @@ function arcPoints(a: LngLat, b: LngLat, n = 64): LngLat[] {
 const line = (coords: LngLat[]): Feature => ({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: coords } })
 const EMPTY = line([])
 
-export function MapView({ theme, selected, simulated, arrival, routeLine, routePlaying, stops, focus, onPick }: Props) {
+/** Stop badges read S, 2, 3 … E, like the panel list. */
+export const stopLabel = (i: number, n: number) => (i === 0 ? "S" : i === n - 1 ? "E" : String(i + 1))
+
+export const MapView = forwardRef<MapHandle, Props>(function MapView({ theme, selected, simulated, arrival, routeLine, routePlaying, stops, focus, onPick }, ref) {
   const box = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const ready = useRef<Promise<void> | null>(null)
@@ -97,6 +103,17 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
   const stopMarkers = useRef<maplibregl.Marker[]>([])
   const glRef = useRef<GL | null>(null)
   const [mapReady, setMapReady] = useState(false)  // the effects below re-run once the library has loaded
+
+  useImperativeHandle(ref, () => ({
+    zoomIn: () => mapRef.current?.zoomIn(),
+    zoomOut: () => mapRef.current?.zoomOut(),
+    fit: (coords) => {
+      const map = mapRef.current, gl = glRef.current
+      if (!map || !gl || !coords.length) return
+      const b = coords.reduce((bb, c) => bb.extend(c), new gl.LngLatBounds(coords[0], coords[0]))
+      map.fitBounds(b, { padding: { top: 120, bottom: 120, left: 100, right: 440 }, duration: reduced() ? 0 : 800 })
+    },
+  }), [])
 
   // create the map once
   useEffect(() => {
@@ -115,7 +132,6 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
       attributionControl: false,
     })
     map.addControl(new gl.AttributionControl({ compact: true, customAttribution: MAPBOX_TOKEN ? undefined : "© OpenMapTiles © OpenStreetMap contributors" }), "bottom-right")
-    map.addControl(new gl.NavigationControl({ visualizePitch: true }), "bottom-right")
     map.getCanvas().setAttribute("aria-label", copy.map.label)
     map.on("click", (e) => pick.current([e.lngLat.lng, e.lngLat.lat]))
     ready.current = new Promise((resolve) =>
@@ -126,20 +142,20 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
         }
         map.addSource("route", { type: "geojson", data: EMPTY })
         map.addSource("arc", { type: "geojson", data: EMPTY })
-        map.addLayer({ id: "sn-route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#5E9C7C", "line-width": 2.5, "line-dasharray": [2, 1.5] } })
-        map.addLayer({ id: "sn-arc", type: "line", source: "arc", layout: { "line-cap": "round" }, paint: { "line-color": "#3DFF8F", "line-width": 2, "line-dasharray": [0.6, 2] } })
+        map.addLayer({ id: "sn-route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#E57AA8", "line-width": 4 } })
+        map.addLayer({ id: "sn-arc", type: "line", source: "arc", layout: { "line-cap": "round" }, paint: { "line-color": "#6FE3A8", "line-width": 2, "line-dasharray": [0.6, 2] } })
         resolve()
       }),
     )
     // simulated reticle with its three ripple rings
     const el = document.createElement("div")
     el.className = "sn-pin"
-    el.innerHTML = reticle("var(--overprint)") + '<span class="sn-ring"></span><span class="sn-ring"></span><span class="sn-ring"></span>'
+    el.innerHTML = dot("var(--overprint)") + '<span class="sn-ring"></span><span class="sn-ring"></span><span class="sn-ring"></span>'
     simMarker.current = new gl.Marker({ element: el, anchor: "center" })
     // picked but not sent to the phone yet
     const sel = document.createElement("div")
     sel.className = "sn-pin"
-    sel.innerHTML = reticle("var(--ink)", true)
+    sel.innerHTML = dot("var(--ink)", true)
     selMarker.current = new gl.Marker({ element: sel, anchor: "center" })
     mapRef.current = map
     const resize = new ResizeObserver(() => map.resize())
@@ -159,7 +175,8 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
         recolorMapbox(map, palettes[theme])
         style3D(map, theme)
       } else applyPalette(map, palettes[theme])
-      map.setPaintProperty("sn-route", "line-color", routePlaying ? getComputedStyle(document.documentElement).getPropertyValue("--overprint").trim() : palettes[theme].label)
+      map.setPaintProperty("sn-route", "line-color", getComputedStyle(document.documentElement).getPropertyValue("--route").trim())
+      map.setPaintProperty("sn-route", "line-opacity", routePlaying ? 1 : 0.85)
       map.setPaintProperty("sn-arc", "line-color", getComputedStyle(document.documentElement).getPropertyValue("--overprint").trim())
     })
   }, [theme, routePlaying, mapReady])
@@ -210,7 +227,7 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
     stopMarkers.current = stops.map((s, i) => {
       const el = document.createElement("div")
       el.className = "sn-stop"
-      el.textContent = String.fromCharCode(65 + (i % 26))
+      el.textContent = stopLabel(i, stops.length)
       return new gl.Marker({ element: el }).setLngLat(ll(s)).addTo(map)
     })
   }, [stops, mapReady])
@@ -252,7 +269,6 @@ export function MapView({ theme, selected, simulated, arrival, routeLine, routeP
   return (
     <div className="absolute inset-0">
       <div ref={box} className="h-full w-full" />
-      <div className="hud-grid" aria-hidden />
     </div>
   )
-}
+})
