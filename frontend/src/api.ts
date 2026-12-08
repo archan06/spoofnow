@@ -44,6 +44,7 @@ export interface LiveState {
   error: { code: string; message: string } | null
   location: Spot | null
   route: RouteState | null
+  known: { udid: string; name: string; model: string | null }[] // phones connected before, most recent first
 }
 export interface RouteStart { coordinates: LngLat[]; speed_kmh: number; loop: boolean; jitter_m: number; mode: string; road_kmh: number[] | null; lights: number[] | null }
 export interface Plan { coordinates: LngLat[]; distance_m: number; duration_s: number; fixed_s: number; speed_kmh: number; road_kmh: number[] | null; lights: number[] | null }
@@ -76,6 +77,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 export const api = {
   connect: () => call<LiveState>("POST", "/device/connect"),
   wifi: () => call("POST", "/device/wifi"),
+  useDevice: (udid: string) => call<LiveState>("POST", "/device/use", { udid }),
   setLocation: (s: Spot) => call<LiveState>("POST", "/location", s),
   restore: () => call<LiveState>("POST", "/location/clear"),
   search: searchPlaces,
@@ -98,7 +100,7 @@ export const api = {
   deleteSchedule: (id: number) => call("DELETE", `/schedules/${id}`),
 }
 
-const EMPTY: LiveState = { phase: "disconnected", device: null, error: null, location: null, route: null }
+const EMPTY: LiveState = { phase: "disconnected", device: null, error: null, location: null, route: null, known: [] }
 
 /** Live backend state over the WebSocket; reconnects every 2 s if the socket drops. */
 export function useLiveState(): [LiveState, boolean] {

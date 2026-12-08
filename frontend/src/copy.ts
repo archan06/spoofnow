@@ -121,6 +121,9 @@ export const copy = {
     wifi: "Wi-Fi",
     ios: (v: string) => `iOS ${v}`,
     connect: "Get ready",
+    known: "Your devices",
+    switchTo: (name: string) => `Connect to ${name}`,
+    current: "Connected",
     settings: "Settings",
   },
 

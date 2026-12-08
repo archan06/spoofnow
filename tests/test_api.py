@@ -36,3 +36,20 @@ def test_phone_remote_needs_switch_and_key(tmp_path):
         assert phone.get(f"/api/state?key={key}").status_code == 200        # key sets a cookie
         assert phone.get("/api/state").status_code == 200                    # cookie remembered
         assert phone.get("/api/remote").status_code == 403                   # links stay Mac-only
+
+
+def test_use_device_picks_a_remembered_phone(tmp_path, monkeypatch):
+    monkeypatch.setattr("spoofnow.server.ADDRESSES_FILE", tmp_path / "addresses.json")  # not the real helper's file
+    store = Store(tmp_path / "t.db")
+    store.set_secret("devices", [{"udid": "A", "name": "Alex's iPhone", "model": None, "wifi_ip": "10.0.0.5"},
+                                 {"udid": "B", "name": "Work iPhone", "model": None}])
+    store.update_settings({"lid_awake": "off"})
+    app = create_app(store)
+    app.state.app.ensure_helper = lambda: __import__("asyncio").sleep(0)  # no root helper (password prompt) in tests
+    with TestClient(app, client=LOCAL) as c:
+        assert [k["name"] for k in c.get("/api/state").json()["known"]] == ["Alex's iPhone", "Work iPhone"]
+        assert c.post("/api/device/use", json={"udid": "nope"}).status_code == 409
+        assert c.post("/api/device/use", json={"udid": "A"}).status_code == 200
+        assert store.secret("last_udid") == "A" and store.secret("wifi_ip") == "10.0.0.5"
+        c.post("/api/device/use", json={"udid": "B"})
+        assert store.secret("last_udid") == "B" and store.secret("wifi_ip") is None

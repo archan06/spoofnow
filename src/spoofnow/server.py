@@ -61,6 +61,10 @@ class Rename(BaseModel):
     name: str = Field(min_length=1, max_length=120)
 
 
+class UseDevice(BaseModel):
+    udid: str = Field(min_length=1, max_length=64)
+
+
 class Schedule(BaseModel):
     at: float  # unix seconds
     kind: str = Field(pattern="^(location|route)$")
@@ -87,6 +91,7 @@ class App:
         self.wifi_task: asyncio.Task | None = None
         self.awake_written: bool | None = None
         self.auto_next = 0.0
+        self.wanted: tuple[str, float] | None = None  # (udid, until): a phone picked from the list, waited for
 
     def state(self):
         return {
@@ -95,6 +100,7 @@ class App:
             "error": self.error,
             "location": self.location,
             "route": self.route and {k: v for k, v in self.route.items() if k != "points"},
+            "known": [{k: d.get(k) for k in ("udid", "name", "model")} for d in self.store.secret("devices") or []],
         }
 
     def sync_awake(self):
@@ -152,11 +158,14 @@ class App:
                 elif self.phone and udid in serials:
                     if (udid in usb) != (self.phone.info.get("connection") == "usb"):
                         await self.switch_link()
-                elif not self.phone and serials:
+                # a phone picked from the list: wait up to 60 s for it instead of grabbing another one
+                want = self.wanted and time.monotonic() < self.wanted[1] and self.wanted[0]
+                if not self.phone and serials and not (want and want not in serials):
+                    last = self.store.secret("last_udid")
                     async with self.lock:
                         phone = Phone()
                         try:
-                            await phone.connect()
+                            await phone.connect(want or (last if last in serials else None))
                             self.phone, self.phase, self.error = phone, "found", None
                             self.remember_phone()
                         except Exception as e:  # e.g. locked or not trusted yet: show it, retry next tick
@@ -175,10 +184,40 @@ class App:
             ADDRESSES_FILE.write_text(json.dumps([{"ip": ip, "udid": udid} for ip in ips if ip and udid]))
 
     def remember_phone(self):
-        udid = self.phone and self.phone.info.get("udid")
-        if udid and udid != "fake" and udid != self.store.secret("last_udid"):
+        """Keep the phone in the device list (most recent first) and make it the one the helper dials."""
+        info = self.phone and self.phone.info
+        udid = info and info.get("udid")
+        if not udid or udid == "fake":
+            return
+        devices = self.store.secret("devices") or []
+        old = next((d for d in devices if d["udid"] == udid), None)
+        if old is None:  # first time in the list; the phone from before this list keeps its saved Wi-Fi address
+            old = {"wifi_ip": self.store.secret("wifi_ip")} if udid == self.store.secret("last_udid") else {}
+        devices = [{**old, "udid": udid, "name": info.get("name"), "model": info.get("model")}] + [d for d in devices if d["udid"] != udid]
+        self.store.set_secret("devices", devices)
+        if udid != self.store.secret("last_udid"):
             self.store.set_secret("last_udid", udid)
+            self.store.set_secret("wifi_ip", old.get("wifi_ip"))
             self.write_addresses()
+
+    async def use_device(self, udid: str):
+        """Switch to a phone from the device list: the helper dials its last address, the watcher waits 60 s for it."""
+        devices = self.store.secret("devices") or []
+        d = next((d for d in devices if d["udid"] == udid), None)
+        if d is None:
+            raise DeviceError("no_device", "not a remembered device")
+        if self.route_task:
+            await self.stop_route()
+        self.store.set_secret("last_udid", udid)
+        self.store.set_secret("wifi_ip", d.get("wifi_ip"))
+        self.write_addresses()
+        self.wanted, self.auto_next, self.error = (udid, time.monotonic() + 60), 0.0, None
+        if self.phone and self.phone.info.get("udid") != udid:
+            async with self.lock:
+                await self.drop_phone()
+        else:
+            await self.broadcast()
+        await self.ensure_helper()
 
     async def switch_link(self):
         """The cable went in or out: reconnect over the link that is up now. On iOS 17+ the old session's end
@@ -251,6 +290,8 @@ class App:
             ip = self.phone and await self.phone.wifi_ip()
         if ip and ip != self.store.secret("wifi_ip"):
             self.store.set_secret("wifi_ip", ip)
+            udid = self.phone and self.phone.info.get("udid")
+            self.store.set_secret("devices", [{**d, "wifi_ip": ip} if d["udid"] == udid else d for d in self.store.secret("devices") or []])
             self.write_addresses()
 
     async def device_call(self, fn, *args):
@@ -522,6 +563,11 @@ def create_app(store: Store | None = None) -> FastAPI:
                 raise state.fail(e) from e
             finally:
                 await state.broadcast()
+        return state.state()
+
+    @api.post("/api/device/use")
+    async def use_device(body: UseDevice):
+        await state.use_device(body.udid)
         return state.state()
 
     @api.post("/api/device/wifi")

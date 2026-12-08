@@ -347,7 +347,7 @@ export function HistoryPanel({ history, schedules, onPick, onClear, onCancelSche
 }
 
 // ---- Device (top-left pill; details open below it, and on their own when something needs the user) ----
-export function DevicePill({ live, online, onConnect }: { live: LiveState; online: boolean; onConnect: () => void }) {
+export function DevicePill({ live, online, onConnect, onUse }: { live: LiveState; online: boolean; onConnect: () => void; onUse: (udid: string) => void }) {
   const [open, setOpen] = useState(false)
   const d = live.device
   const state = !online ? copy.errors.offline
@@ -363,6 +363,7 @@ export function DevicePill({ live, online, onConnect }: { live: LiveState; onlin
         className="flex h-11 cursor-pointer items-center gap-2 rounded-l-full pr-3 pl-4 text-label font-medium text-ink hover:bg-ink/5">
         <span className={cn("size-2 shrink-0 rounded-full", dot, live.phase === "ready" && "shadow-[0_0_0_3px_color-mix(in_oklab,var(--ready)_25%,transparent)]")} aria-hidden />
         <span className="max-w-[120px] truncate max-[760px]:sr-only">{d ? d.name : copy.device.none}</span>
+        <ChevronDown className={cn("size-3.5 text-ink-muted transition-transform", (open || needsUser) && "rotate-180")} aria-hidden />
       </button>
       {(open || needsUser) && (
         <div className="glass absolute top-[52px] left-0 z-20 w-72 rounded-2xl p-4" role="status" aria-live="polite">
@@ -371,6 +372,25 @@ export function DevicePill({ live, online, onConnect }: { live: LiveState; onlin
           {live.phase === "connecting" && <p className="text-label text-ink-muted">{copy.device.connectingHint}</p>}
           {live.error && <p className="mt-2 text-label text-error" role="alert">{errorText(live.error.code, live.error.message)}</p>}
           {live.phase === "found" && <Button variant="outline" size="lg" className="mt-3 w-full rounded-full" onClick={onConnect}>{copy.device.connect}</Button>}
+          {live.known.length > 0 && (
+            <section className="mt-3 border-t border-contour pt-3">
+              <h3 className="mb-1 text-small font-medium text-ink-muted">{copy.device.known}</h3>
+              <ul>
+                {live.known.map((k) => {
+                  const current = k.udid === d?.udid
+                  return (
+                    <li key={k.udid}>
+                      <button type="button" disabled={current} onClick={() => { onUse(k.udid); setOpen(false) }} aria-label={current ? undefined : copy.device.switchTo(k.name)}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-md px-1 py-1.5 text-left hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent">
+                        <span className="min-w-0 flex-1 truncate text-body text-ink">{k.name}</span>
+                        {current && <span className="text-small text-ready">{copy.device.current}</span>}
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+          )}
         </div>
       )}
     </div>
