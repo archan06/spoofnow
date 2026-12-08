@@ -42,7 +42,7 @@ AWAKE_FILE = DATA_DIR / "keep_awake"  # "1" = the root helper keeps the Mac awak
 ADDRESSES_FILE = DATA_DIR / "phone_addresses.json"  # read by the root helper; written by the app (server.py)
 # Last argument of the helper's command line. Bump it whenever the helper changes: a running helper without the
 # current marker came from an older build (they never quit on their own), so the app replaces it.
-HELPER_VERSION = "helper-v2"
+HELPER_VERSION = "helper-v3"  # v3: RemotePairing dialing (Tailscale)
 TUNNELD_LOG = Path.home() / "Library/Logs/SpoofNow/tunneld.log"
 
 

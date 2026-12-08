@@ -161,11 +161,12 @@ class App:
             await asyncio.sleep(3)
 
     def write_addresses(self):
-        """Tell the root tunnel helper where to dial the phone when it isn't found on its own (its last Wi-Fi
-        address + UDID). Some networks block the Bonjour announcement the helper normally finds phones by."""
-        ip, udid = self.store.secret("wifi_ip"), self.store.secret("last_udid")
+        """Tell the root tunnel helper where to dial the phone when it isn't found on its own: its last Wi-Fi
+        address (some networks block the Bonjour announcement) and its Tailscale address (away from home)."""
+        udid = self.store.secret("last_udid")
+        ips = [self.store.secret("wifi_ip"), self.store.settings()["phone_address"].strip()]
         with contextlib.suppress(OSError):
-            ADDRESSES_FILE.write_text(json.dumps([{"ip": ip, "udid": udid}] if ip and udid else []))
+            ADDRESSES_FILE.write_text(json.dumps([{"ip": ip, "udid": udid} for ip in ips if ip and udid]))
 
     def remember_phone(self):
         udid = self.phone and self.phone.info.get("udid")
@@ -583,6 +584,8 @@ def create_app(store: Store | None = None) -> FastAPI:
     @api.patch("/api/settings")
     async def update_settings(changes: dict):
         store_.update_settings(changes)
+        if "phone_address" in changes:
+            state.write_addresses()
         if "lid_awake" in changes:
             state.sync_awake()
             await state.ensure_helper()  # DeviceError (e.g. password cancelled) reaches the UI as a 409

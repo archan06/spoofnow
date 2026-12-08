@@ -1,9 +1,12 @@
-"""Tunnels to phones at remembered Wi-Fi addresses, for networks that block Bonjour (campus Wi-Fi).
+"""Tunnels to phones at addresses the app remembers: its last Wi-Fi address (for networks that block Bonjour, like
+campus Wi-Fi) and an optional Tailscale address (for a phone away from home).
 
-tunneld only finds phones on the local network (USB, Bonjour). Tailscale addresses don't work: tested 2026-12-07,
-the phone hangs up on lockdown arriving through the VPN. This adds a task to it that dials each address
-in a JSON file the app writes ([{"ip": ..., "udid": ...}]), the same way tunneld's own Wi-Fi (mobdev2) path
-does: lockdown over TCP with this Mac's pair record, then a CoreDevice tunnel through it.
+tunneld only finds phones it can see (USB, Bonjour). This adds a task to it that dials each address in a JSON file
+the app writes ([{"ip": ..., "udid": ...}]):
+  1. RemotePairing (iOS 17.4+, port 49152) with this Mac's remote pair record, then a TCP tunnel. This is the one
+     that works over Tailscale: tested 2026-12-07, the phone accepts the pairing through the VPN.
+  2. Otherwise lockdown over TCP + CoreDevice tunnel (tunneld's mobdev2 way). Works on the same network only: the
+     phone hangs up on lockdown arriving through a VPN.
 Runs inside the root tunneld helper.
 """
 
@@ -13,11 +16,15 @@ import logging
 from pathlib import Path
 
 from pymobiledevice3 import lockdown as lockdown_mod
-from pymobiledevice3.remote.tunnel_service import CoreDeviceTunnelProxy
+from pymobiledevice3.remote.common import TunnelProtocol
+from pymobiledevice3.remote.tunnel_service import CoreDeviceTunnelProxy, create_core_device_tunnel_service_using_remotepairing
 from pymobiledevice3.tunneld import server as tunneld_server
 
 log = logging.getLogger("spoofnow.remote")
 RETRY_SECONDS = 10
+# shortcut: RemotePairing's port is normally learned from Bonjour, which these networks don't carry; 49152 is the
+# port iOS has used on every phone tested. Remember the real port over USB if a phone ever uses another.
+REMOTEPAIRING_PORT = 49152
 
 
 def _read(path: Path) -> list[dict]:
@@ -31,6 +38,16 @@ async def _dial(core, ip: str, udid: str) -> None:
     task_id = f"spoofnow-{ip}"
     if task_id in core.tunnel_tasks or core.tunnel_exists_for_udid(udid):
         return
+    try:  # 1. RemotePairing: also works through a VPN; slower links get a longer connect timeout
+        service = await asyncio.wait_for(create_core_device_tunnel_service_using_remotepairing(
+            udid, ip, REMOTEPAIRING_PORT, autopair=False, connect_timeout=15), 30)
+        core.tunnel_tasks[task_id] = tunneld_server.TunnelTask(task=asyncio.create_task(
+            core.start_tunnel_task(task_id, service, protocol=TunnelProtocol.TCP), name=task_id), udid=udid)
+        log.info(f"dialing {ip} for {udid} (remote pairing)")
+        return
+    except Exception as e:
+        log.info(f"{ip}: remote pairing failed ({type(e).__name__}: {e}); trying lockdown")
+    # 2. lockdown over TCP (same network only)
     # shortcut: private pymobiledevice3 helper (finds this Mac's pair record); revisit if it moves
     records = await lockdown_mod._known_lockdown_pair_records(udid, None)
     if not records:
@@ -44,7 +61,7 @@ async def _dial(core, ip: str, udid: str) -> None:
         raise
     core.tunnel_tasks[task_id] = tunneld_server.TunnelTask(
         task=asyncio.create_task(core.start_mobdev2_tunnel_task(task_id, client, service), name=task_id), udid=udid)
-    log.info(f"dialing {ip} for {udid}")
+    log.info(f"dialing {ip} for {udid} (lockdown)")
 
 
 async def _monitor(core, path: Path) -> None:

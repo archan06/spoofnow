@@ -3,7 +3,7 @@ name = "spoofnow"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.13"  # iOS 18.2+ Wi-Fi/VPN tunnels are TCP-only, and pymobiledevice3 needs 3.13 for those
 dependencies = [
     "fastapi>=0.165.2",
     "pymobiledevice3>=11.69.1",

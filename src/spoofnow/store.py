@@ -10,7 +10,7 @@ DATA_DIR = (Path.home() / "Library/Application Support/SpoofNow" if sys.platform
             else Path.home() / ".spoofnow")
 
 DEFAULT_SETTINGS = {"restore_on_quit": True, "units": "kmh", "jitter_m": 0, "theme": "dark",
-                    "remote_enabled": False, "auto_ready": True,
+                    "remote_enabled": False, "phone_address": "", "auto_ready": True,
                     "lid_awake": "off"}  # off | spoofed | open
 HISTORY_LIMIT = 50
 

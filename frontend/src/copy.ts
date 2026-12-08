@@ -146,6 +146,11 @@ export const copy = {
     remoteTailscale: "Tailscale",
     remoteHomeWifi: "Home network",
     remoteNoLinks: "This Mac has no network address right now.",
+    phoneAddress: "Phone's Tailscale address",
+    phoneAddressHint: "Lets this Mac reach your iPhone away from home (both need Tailscale on, and this Mac must stay awake with SpoofNow open). Find it in the Tailscale app on your iPhone (starts with 100.). Leave empty to turn off.",
+    phoneAddressSave: "Save address",
+    phoneAddressSaved: "Phone address saved.",
+    phoneAddressBad: "Enter an IPv4 address like 100.101.102.103.",
     close: "Done",
   },
 

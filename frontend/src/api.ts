@@ -5,7 +5,7 @@ export interface Spot { lat: number; lon: number; name?: string | null }
 export interface Place extends Spot { id: number; name: string; created: number }
 export interface HistoryItem extends Spot { id: number; at: number }
 export interface Schedule { id: number; at: number; kind: "location" | "route"; payload: any; label: string | null }
-export interface Settings { restore_on_quit: boolean; units: "kmh" | "mph"; jitter_m: number; theme: "dark" | "light" | "system"; remote_enabled: boolean; auto_ready: boolean; lid_awake: "off" | "spoofed" | "open" }
+export interface Settings { restore_on_quit: boolean; units: "kmh" | "mph"; jitter_m: number; theme: "dark" | "light" | "system"; remote_enabled: boolean; phone_address: string; auto_ready: boolean; lid_awake: "off" | "spoofed" | "open" }
 export interface RemoteLinks { enabled: boolean; port: number; links: { ip: string; tailscale: boolean; url: string }[] }
 
 /** Set at build time in frontend/.env.local; turns on the Mapbox map and Mapbox address search. */
