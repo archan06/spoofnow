@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useId, useState, type ReactNode } from "react"
 import QRCode from "qrcode"
 import { Bike, Car, Check, ChevronDown, Clock, Copy, Footprints, Info, Pause, Pencil, Play, Plus, Square, Trash2, X } from "lucide-react"
 import { api, fmtCoord, type HistoryItem, type LiveState, type Place, type Plan, type RemoteLinks, type RouteState, type Schedule, type Settings, type Spot } from "@/api"
@@ -42,12 +42,13 @@ function Hint({ text }: { text: string }) {
 
 /** A label row with a switch on the right; the whole row toggles it. */
 function Toggle({ checked, onChange, children, hint }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode; hint?: string }) {
+  const id = useId()  // htmlFor: without it the row's click goes to its first button (the ⓘ), not the switch
   return (
-    <label className="flex cursor-pointer items-center gap-2 py-1 text-body">
+    <label htmlFor={id} className="flex cursor-pointer items-center gap-2 py-1 text-body">
       <span className={hint ? "text-ink-muted" : "text-ink"}>{children}</span>
       {hint && <Hint text={hint} />}
       <span className="relative ml-auto inline-flex shrink-0">
-        <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} className="peer sr-only" />
+        <input id={id} type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} className="peer sr-only" />
         <span className="h-6 w-10 rounded-full bg-ink/20 transition-colors peer-checked:bg-overprint peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-overprint" />
         <span className="absolute top-1 left-1 size-4 rounded-full bg-white shadow transition-transform peer-checked:translate-x-4 motion-reduce:transition-none" />
       </span>
