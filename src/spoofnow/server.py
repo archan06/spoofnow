@@ -106,9 +106,14 @@ class App:
                 AWAKE_FILE.write_text("1" if want else "0")
                 self.awake_written = want
 
+    def remote_known(self) -> bool:
+        st = self.store
+        return bool(st.secret("last_udid") and (st.secret("wifi_ip") or st.settings()["phone_address"].strip()))
+
     async def ensure_helper(self):
-        """Lid-closed wake needs the root helper even before a phone is ready (asks for the password)."""
-        if PhoneClass is FakePhone or self.store.settings()["lid_awake"] == "off":
+        """Lid-closed wake and phones away from the cable (remembered Wi-Fi/Tailscale addresses, which only the
+        helper dials) need the root helper before any phone shows up (asks for the password)."""
+        if PhoneClass is FakePhone or (self.store.settings()["lid_awake"] == "off" and not self.remote_known()):
             return
         stale = await asyncio.to_thread(outdated_helpers)
         if stale or not await tunneld_running():
@@ -455,7 +460,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     async def lifespan(_):
         state.sync_awake()
         tasks = [asyncio.create_task(state.watch_devices()), asyncio.create_task(state.run_schedules())]
-        if store_.settings()["lid_awake"] == "open":
+        if store_.settings()["lid_awake"] == "open" or state.remote_known():
             tasks.append(asyncio.create_task(state.ensure_helper()))
         yield
         for t in tasks:

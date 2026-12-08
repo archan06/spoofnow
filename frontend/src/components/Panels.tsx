@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from "react"
+import { createPortal } from "react-dom"
 import QRCode from "qrcode"
 import { Bike, Car, Check, ChevronDown, Clock, Copy, Footprints, Info, Pause, Pencil, Play, Plus, Square, Trash2, X } from "lucide-react"
 import { api, fmtCoord, type HistoryItem, type LiveState, type Place, type Plan, type RemoteLinks, type RouteState, type Schedule, type Settings, type Spot } from "@/api"
@@ -32,11 +33,25 @@ function Empty({ children }: { children: ReactNode }) {
 }
 
 /** ⓘ with its explanation as a tooltip and as the accessible name. */
+/** ⓘ that shows its text on hover or click. The app's web view doesn't show `title` tooltips, and the panel clips
+ * overflow (and its blur makes `fixed` relative to it), so the bubble goes to <body> via a portal. */
 function Hint({ text }: { text: string }) {
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null)
+  const show = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect()
+    setAt({ left: Math.min(Math.max(r.left + r.width / 2 - 120, 8), window.innerWidth - 248), top: r.bottom + 6 })
+  }
   return (
-    <button type="button" title={text} aria-label={text} className="cursor-help text-ink-muted hover:text-ink">
-      <Info className="size-4" aria-hidden />
-    </button>
+    <>
+      <button type="button" aria-label={text} aria-expanded={!!at} className="cursor-help text-ink-muted hover:text-ink"
+        onClick={(e) => { e.preventDefault(); if (at) setAt(null); else show(e.currentTarget) }}
+        onMouseEnter={(e) => show(e.currentTarget)} onMouseLeave={() => setAt(null)} onBlur={() => setAt(null)}>
+        <Info className="size-4" aria-hidden />
+      </button>
+      {at && createPortal(
+        <div role="tooltip" style={at} className="glass pointer-events-none fixed z-50 w-60 rounded-xl px-3 py-2 text-label text-ink">{text}</div>,
+        document.body)}
+    </>
   )
 }
 
