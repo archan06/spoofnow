@@ -41,3 +41,18 @@ def test_auto_ready_can_be_turned_off(tmp_path, monkeypatch):
     with TestClient(server.create_app(store), client=("127.0.0.1", 50000)) as c:
         time.sleep(1)
         assert c.get("/api/state").json()["phase"] == "found"
+
+
+def test_traffic_lights_map_to_route_points_and_survive_an_outage(monkeypatch):
+    coords = [[0.0, 0.0], [0.0, 0.001], [0.0, 0.002], [0.0, 0.003]]
+
+    class Reply:
+        def json(self):
+            return {"elements": [{"id": 7, "lat": 0.00200001, "lon": 0.0}]}
+    monkeypatch.setattr(server.requests, "post", lambda *a, **k: Reply())
+    assert server.traffic_lights([5, 6, 7, 8], coords) == [2]
+
+    def down(*a, **k):
+        raise server.requests.ConnectionError("busy")
+    monkeypatch.setattr(server.requests, "post", down)
+    assert server.traffic_lights([5, 6, 7, 8], coords) is None

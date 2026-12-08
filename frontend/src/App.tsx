@@ -49,6 +49,7 @@ export default function App() {
   const [mode, setModeRaw] = useState<Mode>("walk")
   const [speed, setSpeed] = useState(DEFAULT_SPEED.walk)
   const [loop, setLoop] = useState(false)
+  const [realistic, setRealistic] = useState(true)
   const [jitter, setJitter] = useState(false)
   const [endAction, setEndAction] = useState<EndAction>("stay")
   const [plan, setPlan] = useState<Plan | null>(null)
@@ -105,7 +106,7 @@ export default function App() {
     let stale = false
     const t = setTimeout(() => {
       api.plan(pts, mode)
-        .then((p) => { if (!stale) { setPlan(p); if (mode === "drive") setSpeed(p.speed_kmh) } })
+        .then((p) => { if (!stale) setPlan(p) })
         .catch((e: ApiError) => { if (!stale) setPlanError(errorText(e.code)) })
         .finally(() => { if (!stale) setPlanning(false) })
     }, 300)
@@ -136,8 +137,9 @@ export default function App() {
   }
 
   const routeBody = useCallback((p: Plan) => ({
-    coordinates: p.coordinates, speed_kmh: speed, loop, jitter_m: jitter ? JITTER_M : 0, mode, road_kmh: p.road_kmh,
-  }), [speed, loop, jitter, mode])
+    coordinates: p.coordinates, speed_kmh: realistic ? p.speed_kmh : speed, loop, jitter_m: jitter ? JITTER_M : 0, mode,
+    road_kmh: realistic ? p.road_kmh : null, lights: p.lights,
+  }), [speed, loop, jitter, mode, realistic])
 
   const startRoute = useCallback(async () => {
     if (!plan) return
@@ -260,7 +262,7 @@ export default function App() {
           ) : isRoute ? (
             <RoutePanel
               stops={stops} setStops={setStops} mode={mode} setMode={setMode} speed={speed} setSpeed={setSpeed}
-              loop={loop} setLoop={setLoop} jitter={jitter} setJitter={setJitter} endAction={endAction} setEndAction={setEndAction}
+              loop={loop} setLoop={setLoop} realistic={realistic} setRealistic={setRealistic} jitter={jitter} setJitter={setJitter} endAction={endAction} setEndAction={setEndAction}
               plan={plan} planning={planning} planError={planError} units={settings.units} live={live}
               onAddStop={() => search.current?.focus()}
             />

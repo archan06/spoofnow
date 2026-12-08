@@ -1,20 +1,20 @@
 """Route maths. Points are [lon, lat], the GeoJSON / MapLibre order."""
 
-import bisect
 import math
 import random
 
 EARTH_R = 6371008.8
 
 # How each way of travelling moves. accel_s: seconds from standstill to cruise. turn_slow: how much a 90° turn cuts
-# the speed. turn_stop: chance of stopping at a sharp corner (crossing, stop sign, light). stop_s: how long a stop
-# lasts. stop_every: average metres between stops on straight road (lights, crossings, a pause to check a phone).
+# the speed.
 MODES = {
-    "walk": {"accel_s": 2, "turn_slow": 0.15, "turn_stop": 0.25, "stop_s": (3, 15), "stop_every": 600},
-    "cycle": {"accel_s": 6, "turn_slow": 0.5, "turn_stop": 0.35, "stop_s": (4, 25), "stop_every": 900},
-    "drive": {"accel_s": 10, "turn_slow": 0.7, "turn_stop": 0.5, "stop_s": (5, 40), "stop_every": 700},
+    "walk": {"accel_s": 2, "turn_slow": 0.15},
+    "cycle": {"accel_s": 6, "turn_slow": 0.5},
+    "drive": {"accel_s": 10, "turn_slow": 0.7},
 }
-FAST_ROAD_KMH = 70
+LIGHT_STOP_S = 5   # a red light holds you this long
+RED_CHANCE = 0.5   # the rest are green and you drive straight through
+LIGHT_MERGE_M = 40  # lights closer than this along the route are one junction
 DT = 0.25  # simulation step, seconds; output is one point per second
 
 
@@ -36,31 +36,25 @@ def offset(p, east_m: float, north_m: float):
     return [p[0] + east_m / (111_320 * max(math.cos(math.radians(p[1])), 1e-6)), p[1] + north_m / 111_320]
 
 
-def simulate(coords, speed_kmh: float, mode: str = "walk", road_kmh=None, rng=random):
+def simulate(coords, speed_kmh: float, mode: str = "walk", road_kmh=None, lights=(), rng=random):
     """One [lon, lat, speed m/s] per second along the polyline, moving like a person or car would: speeds up and
-    slows down gradually, eases into turns, stops at some corners and lights, and drifts about ±7% around its cruise
-    speed. With road_kmh (one speed per segment, e.g. OSRM's), faster roads go faster while the trip still averages
-    about speed_kmh."""
+    slows down gradually, eases into turns and stops LIGHT_STOP_S at red traffic lights (lights: indices into
+    coords). With road_kmh (one speed per segment, e.g. the speed limits) each road is driven at its own speed,
+    drifting about ±7% around it; without, the whole trip cruises at exactly speed_kmh."""
     m = MODES.get(mode, MODES["walk"])
     cum = [0.0]
     for a, b in zip(coords, coords[1:]):
         cum.append(cum[-1] + dist(a, b))
-    total, v0 = cum[-1], speed_kmh / 3.6
+    total = cum[-1]
     if total < 0.01:
         return [[*coords[-1][:2], 0.0]]
 
-    cruise = [v0] * (len(coords) - 1)
-    if road_kmh and len(road_kmh) == len(cruise):
-        mean = sum(r * (cum[i + 1] - cum[i]) for i, r in enumerate(road_kmh)) / total
-        if mean > 0:
-            cruise = [v0 * min(max(r / mean, 0.4), 1.8) for r in road_kmh]
+    realistic = bool(road_kmh) and len(road_kmh) == len(coords) - 1
+    cruise = [max(r, 3) / 3.6 for r in road_kmh] if realistic else [speed_kmh / 3.6] * (len(coords) - 1)
+    v0 = sum(c * (cum[i + 1] - cum[i]) for i, c in enumerate(cruise)) / total
     accel = v0 / m["accel_s"]
     decel = accel * 1.5
     creep = min(0.5, v0 * 0.3)  # floor while braking, so a stop is actually reached
-
-    def fast(pos):  # no lights or stop signs on highways
-        return bool(road_kmh) and len(road_kmh) == len(cruise) and road_kmh[
-            min(bisect.bisect_right(cum, pos) - 1, len(cruise) - 1)] >= FAST_ROAD_KMH
 
     # (position m, max speed m/s there, seconds to wait there)
     caps = []
@@ -69,13 +63,12 @@ def simulate(coords, speed_kmh: float, mode: str = "walk", road_kmh=None, rng=ra
         if turn > 15:
             v = min(cruise[i - 1], cruise[i])
             caps.append((cum[i], v * max(0.2, 1 - m["turn_slow"] * min(turn, 120) / 90), 0.0))
-        if turn > 45 and 30 < cum[i] < total - 30 and not fast(cum[i]) and rng.random() < m["turn_stop"]:
-            caps.append((cum[i], 0.0, rng.uniform(*m["stop_s"])))
-    s = rng.expovariate(1 / m["stop_every"])
-    while s < total - 30:
-        if s > 30 and not fast(s):
-            caps.append((s, 0.0, rng.uniform(*m["stop_s"])))
-        s += rng.expovariate(1 / m["stop_every"])
+    last = -LIGHT_MERGE_M
+    for i in sorted(set(lights or ())):
+        if 0 < i < len(coords) - 1 and cum[i] - last >= LIGHT_MERGE_M:
+            last = cum[i]
+            if rng.random() < RED_CHANCE:
+                caps.append((cum[i], 0.0, LIGHT_STOP_S))
     caps.append((total, 0.0, 0.0))
     caps.sort()
 
@@ -117,7 +110,8 @@ def simulate(coords, speed_kmh: float, mode: str = "walk", road_kmh=None, rng=ra
         out.append([*point(min(s, total)), 0.0 if wait > 0 or s >= total else v])
         if s >= total:
             break
-        wob = min(1.2, max(0.8, wob + (1 - wob) / 15 + 0.07 * math.sqrt(2 / 15) * rng.gauss(0, 1)))
+        if realistic:
+            wob = min(1.2, max(0.8, wob + (1 - wob) / 15 + 0.07 * math.sqrt(2 / 15) * rng.gauss(0, 1)))
     return out
 
 

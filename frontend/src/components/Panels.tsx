@@ -130,6 +130,8 @@ export function RoutePanel(p: {
   setSpeed: (k: number) => void
   loop: boolean
   setLoop: (v: boolean) => void
+  realistic: boolean
+  setRealistic: (v: boolean) => void
   jitter: boolean
   setJitter: (v: boolean) => void
   endAction: EndAction
@@ -149,8 +151,9 @@ export function RoutePanel(p: {
     { value: "drive" as const, label: copy.route.drive, icon: Car, iconOnly: true },
   ]
   // the plan's time is a simulated trip at its own speed; scale it to the slider
-  const tripS = p.plan ? p.plan.duration_s * (p.plan.speed_kmh / p.speed) : 0
-  const trip = p.planning ? copy.route.planning : p.plan ? copy.route.tripValue(fmtTime(tripS), fmtDist(p.plan.distance_m, p.units)) : "–"
+  const tripS = !p.plan ? 0 : p.realistic ? p.plan.duration_s : p.plan.fixed_s * (p.plan.speed_kmh / p.speed)
+  const trip = p.planning ? copy.route.planning : p.plan
+    ? copy.route.tripValue(fmtTime(tripS), fmtDist(p.plan.distance_m, p.units)) + (p.plan.lights ? "" : ` · ${copy.route.noLights}`) : "–"
   return (
     <div className="flex flex-col">
       <ol className="flex flex-col px-4 pb-2">
@@ -185,11 +188,12 @@ export function RoutePanel(p: {
           <div className="mb-3 flex items-center gap-2">
             <span id="sn-speed" className="text-body text-ink-muted">{copy.route.speed}</span>
             <SegmentedControl label={copy.route.mode} options={modes} value={p.mode} onValueChange={p.setMode} className="p-0.5" />
-            <Hint text={p.mode === "drive" ? copy.route.speedHintDrive : copy.route.speedHint} />
-            <output className="ml-auto text-body font-medium text-ink tabular" htmlFor="sn-speed">{fmtSpeed(p.speed, p.units)}</output>
+            <Hint text={copy.route.speedHint} />
+            <output className="ml-auto text-body font-medium text-ink tabular" htmlFor="sn-speed">{p.realistic ? copy.route.speedLimits : fmtSpeed(p.speed, p.units)}</output>
           </div>
-          <Slider aria-labelledby="sn-speed" min={1} max={p.mode === "walk" ? 20 : p.mode === "cycle" ? 50 : 160} step={1} value={[p.speed]} onValueChange={(v) => p.setSpeed(Array.isArray(v) ? v[0] : v)} />
+          <Slider disabled={p.realistic} aria-labelledby="sn-speed" min={1} max={p.mode === "walk" ? 20 : p.mode === "cycle" ? 50 : 160} step={1} value={[p.speed]} onValueChange={(v) => p.setSpeed(Array.isArray(v) ? v[0] : v)} />
         </div>
+        <Toggle checked={p.realistic} onChange={p.setRealistic} hint={copy.route.realisticHint}>{copy.route.realistic}</Toggle>
         <Toggle checked={p.loop} onChange={p.setLoop} hint={copy.route.roundTripHint}>{copy.route.roundTrip}</Toggle>
         <Toggle checked={p.jitter} onChange={p.setJitter} hint={copy.route.driftHint}>{copy.route.drift}</Toggle>
         <div className="flex items-center gap-2">

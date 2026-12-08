@@ -45,8 +45,8 @@ export interface LiveState {
   location: Spot | null
   route: RouteState | null
 }
-export interface RouteStart { coordinates: LngLat[]; speed_kmh: number; loop: boolean; jitter_m: number; mode: string; road_kmh: number[] | null }
-export interface Plan { coordinates: LngLat[]; distance_m: number; duration_s: number; speed_kmh: number; road_kmh: number[] | null }
+export interface RouteStart { coordinates: LngLat[]; speed_kmh: number; loop: boolean; jitter_m: number; mode: string; road_kmh: number[] | null; lights: number[] | null }
+export interface Plan { coordinates: LngLat[]; distance_m: number; duration_s: number; fixed_s: number; speed_kmh: number; road_kmh: number[] | null; lights: number[] | null }
 export interface SearchHit { name: string; lat: number; lon: number }
 
 export class ApiError extends Error {

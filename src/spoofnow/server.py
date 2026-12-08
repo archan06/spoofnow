@@ -53,7 +53,8 @@ class RouteStart(BaseModel):
     loop: bool = False
     jitter_m: float = Field(default=0, ge=0, le=50)
     mode: str = Field(default="walk", pattern="^(walk|cycle|drive)$")
-    road_kmh: list[float] | None = None  # one per segment, from the plan; makes fast roads faster
+    road_kmh: list[float] | None = None  # one per segment (speed limits, from the plan): "realistic speed"; None = steady speed_kmh
+    lights: list[int] | None = None  # traffic lights, as indices into coordinates
 
 
 class Rename(BaseModel):
@@ -288,7 +289,7 @@ class App:
     async def start_route(self, r: RouteStart):
         await self.stop_route()
         def trip():  # a fresh one each lap, so a looped route doesn't stop at the same lights every time
-            return geo.simulate(r.coordinates, r.speed_kmh, r.mode, r.road_kmh)
+            return geo.simulate(r.coordinates, r.speed_kmh, r.mode, r.road_kmh, r.lights)
         points = trip()
         self.route = {"state": "playing", "index": 0, "total": len(points), "speed_kmh": r.speed_kmh,
                       "loop": r.loop, "mode": r.mode, "coordinates": r.coordinates, "now_kmh": 0.0,
@@ -397,25 +398,52 @@ async def nominatim_search(q: str, lang: str = "en"):
     return out
 
 
+OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"]
+
+
+def traffic_lights(nodes: list[int], coords) -> list[int] | None:
+    """Indices of the route points that are traffic lights (OpenStreetMap), or None if Overpass can't be reached."""
+    query = f"[out:json][timeout:10];node(id:{','.join(map(str, set(nodes)))})[highway=traffic_signals];out skel;"
+    for url in OVERPASS:  # shortcut: free public servers, often busy; host our own if lights go missing a lot
+        try:
+            r = requests.post(url, data={"data": query}, headers={"User-Agent": USER_AGENT}, timeout=8)
+            found = r.json()["elements"]
+            break
+        except (requests.RequestException, ValueError, KeyError):
+            continue
+    else:
+        return None
+    # match by position, not node id: route points and OSM nodes line up 1:1 only within a single leg
+    return sorted({min(range(len(coords)), key=lambda i: geo.dist(coords[i], (e["lon"], e["lat"])))
+                   for e in found})
+
+
 async def osrm_route(stops, mode):
     path = ";".join(f"{lon},{lat}" for lon, lat in stops)
     r = await asyncio.to_thread(
         requests.get, f"https://routing.openstreetmap.de/{OSRM[mode]}/route/v1/driving/{path}",
-        params={"overview": "full", "geometries": "geojson", "annotations": "speed"}, headers={"User-Agent": USER_AGENT}, timeout=15)
+        params={"overview": "full", "geometries": "geojson", "annotations": "speed,nodes"},
+        headers={"User-Agent": USER_AGENT}, timeout=15)
     data = r.json()
     if data.get("code") != "Ok":
         raise HTTPException(422, {"code": "no_route", "message": data.get("message", "No route")})
     route = data["routes"][0]
-    road = [v * 3.6 for leg in route["legs"] for v in leg.get("annotation", {}).get("speed", [])]
     coords = route["geometry"]["coordinates"]
-    road = road if mode == "drive" and len(road) == len(coords) - 1 and route["distance"] > 0 else None
-    # driving: cruise at the roads' own speeds (playback adds the lights and turns); others: a normal pace
-    cruise = sum(r * geo.dist(a, b) for r, a, b in zip(road, coords, coords[1:])) / route["distance"] if road else 0
-    speed = round(cruise) if cruise else DEFAULT_SPEED[mode]
-    # our own playback's time (lights, turns, speeding up), so the preview matches what the trip will take
-    trip_s = len(geo.simulate(coords, speed, mode, road)) - 1
-    return {"coordinates": coords, "distance_m": route["distance"], "duration_s": trip_s,
-            "speed_kmh": speed, "road_kmh": road}
+    # OSRM's car speeds are 80% of the posted limit (its profile assumes traffic); undo that to get the limit.
+    # shortcut: roads without a limit tag get OSRM's default for the road type, also divided; close enough.
+    scale = 3.6 / 0.8 if mode == "drive" else 3.6
+    road = [v * scale for leg in route["legs"] for v in leg.get("annotation", {}).get("speed", [])]
+    road = road if len(road) == len(coords) - 1 and route["distance"] > 0 else None
+    avg = sum(r * geo.dist(a, b) for r, a, b in zip(road, coords, coords[1:])) / route["distance"] if road else 0
+    speed = round(avg) if avg else DEFAULT_SPEED[mode]
+    nodes = [n for leg in route["legs"] for n in leg.get("annotation", {}).get("nodes", [])]
+    lights = await asyncio.to_thread(traffic_lights, nodes, coords) if nodes else None
+    # our own playback's time (lights, turns, speeding up), so the preview matches what the trip will take:
+    # duration_s at the speed limits, fixed_s at a steady speed_kmh (the app scales that one to the slider)
+    return {"coordinates": coords, "distance_m": route["distance"], "speed_kmh": speed, "road_kmh": road,
+            "lights": lights,
+            "duration_s": len(geo.simulate(coords, speed, mode, road, lights)) - 1,
+            "fixed_s": len(geo.simulate(coords, speed, mode, None, lights)) - 1}
 
 
 # ---- HTTP ----
