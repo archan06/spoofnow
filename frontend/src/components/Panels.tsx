@@ -388,15 +388,12 @@ export function SettingsPanel({ settings, onChange, onWifi, canWifi }: { setting
   )
 }
 
-// ---- Phone remote + Tailscale address (shown on the Mac only: /api/remote refuses other devices) ----
-const IPV4 = /^(\d{1,3})(\.\d{1,3}){3}$/
+// ---- Phone remote (shown on the Mac only: /api/remote refuses other devices) ----
 
 function RemoteSection({ settings, onChange }: { settings: Settings; onChange: (s: Partial<Settings>) => void }) {
   const [links, setLinks] = useState<RemoteLinks | null>(null)
   const [chosen, setChosen] = useState<string | null>(null)
   const [qr, setQr] = useState("")
-  const [addr, setAddr] = useState(settings.phone_address)
-  const [addrMsg, setAddrMsg] = useState("")
   useEffect(() => { api.remoteLinks().then(setLinks).catch(() => setLinks(null)) }, [settings.remote_enabled])
   const link = links?.links.find((l) => l.url === chosen) ?? links?.links.find((l) => !l.tailscale) ?? links?.links[0]
   useEffect(() => {
@@ -404,12 +401,6 @@ function RemoteSection({ settings, onChange }: { settings: Settings; onChange: (
     QRCode.toString(link.url, { type: "svg", margin: 1, color: { dark: "#05080A", light: "#C6F6D9" } }).then(setQr)
   }, [link?.url, settings.remote_enabled])
   if (!links) return null
-  const saveAddr = () => {
-    const v = addr.trim()
-    if (v && !IPV4.test(v)) return setAddrMsg(copy.settings.phoneAddressBad)
-    onChange({ phone_address: v })
-    setAddrMsg(copy.settings.phoneAddressSaved)
-  }
   return (
     <section className="flex flex-col gap-2 border-t border-contour pt-4">
       <h3 className="text-label font-medium text-ink-muted">{copy.settings.remote}</h3>
@@ -425,15 +416,6 @@ function RemoteSection({ settings, onChange }: { settings: Settings; onChange: (
           <p className="text-small text-ink-muted">{copy.settings.remoteHint}</p>
         </>
       ) : <p className="text-small text-ink-muted">{copy.settings.remoteNoLinks}</p>)}
-
-      <label htmlFor="sn-phone-addr" className="mt-2 text-label text-ink-muted">{copy.settings.phoneAddress}</label>
-      <div className="flex gap-2">
-        <input id="sn-phone-addr" value={addr} onChange={(e) => { setAddr(e.target.value); setAddrMsg("") }} placeholder="100.x.y.z" inputMode="decimal"
-          className="h-9 min-w-0 flex-1 rounded-md border border-contour bg-deep/60 px-2 text-label text-ink tabular" />
-        <Button variant="outline" size="lg" onClick={saveAddr}>{copy.settings.phoneAddressSave}</Button>
-      </div>
-      {addrMsg && <p className={cn("text-small", addrMsg === copy.settings.phoneAddressBad ? "text-error" : "text-ink")} role="status">{addrMsg}</p>}
-      <p className="text-small text-ink-muted">{copy.settings.phoneAddressHint}</p>
     </section>
   )
 }

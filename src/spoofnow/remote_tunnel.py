@@ -1,9 +1,10 @@
-"""Tunnels to phones at fixed addresses (e.g. a Tailscale IP), for when the phone is away from home.
+"""Tunnels to phones at remembered Wi-Fi addresses, for networks that block Bonjour (campus Wi-Fi).
 
-tunneld only finds phones on the local network (USB, Bonjour). This adds a task to it that dials each address
+tunneld only finds phones on the local network (USB, Bonjour). Tailscale addresses don't work: tested 2026-12-07,
+the phone hangs up on lockdown arriving through the VPN. This adds a task to it that dials each address
 in a JSON file the app writes ([{"ip": ..., "udid": ...}]), the same way tunneld's own Wi-Fi (mobdev2) path
 does: lockdown over TCP with this Mac's pair record, then a CoreDevice tunnel through it.
-Runs inside the root tunneld helper; untested against a real phone over a VPN.
+Runs inside the root tunneld helper.
 """
 
 import asyncio

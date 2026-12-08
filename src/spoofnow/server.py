@@ -21,8 +21,8 @@ from pydantic import BaseModel, Field, ValidationError
 from pymobiledevice3 import usbmux
 
 from . import geo
-from .device import (ADDRESSES_FILE, AWAKE_FILE, DeviceError, FakePhone, Phone, explain, start_tunneld, stop_tunneld,
-                     tunnel_udids, tunneld_running)
+from .device import (ADDRESSES_FILE, AWAKE_FILE, DeviceError, FakePhone, Phone, explain, outdated_helpers,
+                     start_tunneld, stop_tunneld, tunnel_udids, tunneld_running)
 from .store import DATA_DIR, Store
 
 USER_AGENT = "SpoofNow/0.1 (personal desktop app)"
@@ -83,6 +83,7 @@ class App:
         self.resume = asyncio.Event()
         self.caffeinate: subprocess.Popen | None = None
         self.auto_task: asyncio.Task | None = None
+        self.wifi_task: asyncio.Task | None = None
         self.awake_written: bool | None = None
         self.auto_next = 0.0
 
@@ -106,9 +107,11 @@ class App:
 
     async def ensure_helper(self):
         """Lid-closed wake needs the root helper even before a phone is ready (asks for the password)."""
-        if PhoneClass is FakePhone or self.store.settings()["lid_awake"] == "off" or await tunneld_running():
+        if PhoneClass is FakePhone or self.store.settings()["lid_awake"] == "off":
             return
-        await asyncio.to_thread(start_tunneld)
+        stale = await asyncio.to_thread(outdated_helpers)
+        if stale or not await tunneld_running():
+            await asyncio.to_thread(start_tunneld, stale)
 
     async def broadcast(self):
         self.sync_awake()
@@ -158,8 +161,9 @@ class App:
             await asyncio.sleep(3)
 
     def write_addresses(self):
-        """Tell the root tunnel helper where to dial the phone when it's away (Tailscale address + last UDID)."""
-        ip, udid = self.store.settings()["phone_address"].strip(), self.store.secret("last_udid")
+        """Tell the root tunnel helper where to dial the phone when it isn't found on its own (its last Wi-Fi
+        address + UDID). Some networks block the Bonjour announcement the helper normally finds phones by."""
+        ip, udid = self.store.secret("wifi_ip"), self.store.secret("last_udid")
         with contextlib.suppress(OSError):
             ADDRESSES_FILE.write_text(json.dumps([{"ip": ip, "udid": udid}] if ip and udid else []))
 
@@ -232,6 +236,15 @@ class App:
             self.phase = "found"
             raise
         self.phase = "ready"
+        self.wifi_task = asyncio.create_task(self.learn_wifi_ip())
+
+    async def learn_wifi_ip(self):
+        """Remember the phone's current Wi-Fi address for the helper (a few seconds, once per ready)."""
+        async with self.lock:
+            ip = self.phone and await self.phone.wifi_ip()
+        if ip and ip != self.store.secret("wifi_ip"):
+            self.store.set_secret("wifi_ip", ip)
+            self.write_addresses()
 
     async def device_call(self, fn, *args):
         async with self.lock:
@@ -570,8 +583,6 @@ def create_app(store: Store | None = None) -> FastAPI:
     @api.patch("/api/settings")
     async def update_settings(changes: dict):
         store_.update_settings(changes)
-        if "phone_address" in changes:
-            state.write_addresses()
         if "lid_awake" in changes:
             state.sync_awake()
             await state.ensure_helper()  # DeviceError (e.g. password cancelled) reaches the UI as a 409

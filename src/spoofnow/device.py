@@ -12,6 +12,7 @@ import shlex
 import subprocess
 import sys
 import urllib.request
+from ipaddress import IPv4Address
 from pathlib import Path
 
 from packaging.version import Version
@@ -21,6 +22,8 @@ from pymobiledevice3.lockdown import create_using_usbmux
 from pymobiledevice3.services.amfi import AmfiService
 from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
 from pymobiledevice3.services.dvt.instruments.location_simulation import LocationSimulation
+from pymobiledevice3.services.dvt.instruments.network_monitor import (ConnectionDetectionEvent, InterfaceDetectionEvent,
+                                                                      NetworkMonitor)
 from pymobiledevice3.services.mobile_image_mounter import auto_mount
 from pymobiledevice3.services.simulate_location import DtSimulateLocation
 from pymobiledevice3.tunneld.api import (
@@ -37,6 +40,9 @@ DVT_SERVICE = "com.apple.instruments.dtservicehub"
 MOUNT_TIMEOUT = 120  # seconds; the first mount downloads ~17 MB
 AWAKE_FILE = DATA_DIR / "keep_awake"  # "1" = the root helper keeps the Mac awake with the lid closed
 ADDRESSES_FILE = DATA_DIR / "phone_addresses.json"  # read by the root helper; written by the app (server.py)
+# Last argument of the helper's command line. Bump it whenever the helper changes: a running helper without the
+# current marker came from an older build (they never quit on their own), so the app replaces it.
+HELPER_VERSION = "helper-v2"
 TUNNELD_LOG = Path.home() / "Library/Logs/SpoofNow/tunneld.log"
 
 
@@ -91,14 +97,27 @@ async def tunneld_running() -> bool:
         return False
 
 
-def start_tunneld() -> None:
-    """Start tunneld as root via the macOS admin prompt. Returns once it was launched."""
+def outdated_helpers() -> list[int]:
+    """PIDs of running root helpers from an older build. A new app would otherwise reuse them and their missing
+    features (Wi-Fi address dialing, quitting with the app, lid-closed wake) would silently not run."""
+    ps = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+    return [int(line.split(None, 1)[0]) for line in ps.splitlines()
+            if " tunneld " in line and "spoofnow" in line.lower() and "osascript" not in line
+            and not line.rstrip().endswith(HELPER_VERSION)]
+
+
+def start_tunneld(replace: list[int] = ()) -> None:
+    """Start tunneld as root via the macOS admin prompt, first stopping any outdated helpers (root-owned, so the
+    same prompt does it). Returns once it was launched."""
     TUNNELD_LOG.parent.mkdir(parents=True, exist_ok=True)
     # The packaged .app has no `-m`; its binary takes the `tunneld` argument itself (see __main__).
     exe = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "spoofnow"]
     # The helper daemonizes itself (new session, own log), so the command returns at once.
     ADDRESSES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    cmd = shlex.join(exe + ["tunneld", str(TUNNELD_LOG), str(ADDRESSES_FILE), str(os.getpid()), str(AWAKE_FILE)])
+    cmd = shlex.join(exe + ["tunneld", str(TUNNELD_LOG), str(ADDRESSES_FILE), str(os.getpid()), str(AWAKE_FILE),
+                            HELPER_VERSION])
+    if replace:  # kill -9: the old helper ignores a plain kill; the pause lets it free tunneld's port
+        cmd = f"kill -9 {' '.join(map(str, replace))}; sleep 1; {cmd}"
     script = ('do shell script "%s" with administrator privileges '
               'with prompt "SpoofNow needs your password to open a connection to your iPhone."'
               % cmd.replace("\\", "\\\\").replace('"', '\\"'))
@@ -208,8 +227,9 @@ class Phone:
                     await AmfiService(self.lockdown).reveal_developer_mode_option_in_ui()
                 raise x.DeveloperModeIsNotEnabledError()
             if self.modern and self.rsd is None:
-                if not await tunneld_running():
-                    await asyncio.to_thread(start_tunneld)
+                stale = await asyncio.to_thread(outdated_helpers)
+                if stale or not await tunneld_running():
+                    await asyncio.to_thread(start_tunneld, stale)
                     self.started_tunneld = True
                 self.rsd = await _tunnel_rsd(self.info["udid"], tunnel_wait)
             # The instruments hub is only offered once a developer image is mounted. Skipping the mount then
@@ -234,6 +254,31 @@ class Phone:
         if self.modern and self.rsd is None:
             self.rsd = await _tunnel_rsd(udid, tunnel_wait)
         return self.info
+
+    async def wifi_ip(self, wait: float = 3) -> str | None:
+        """The phone's Wi-Fi (en0) IPv4 address, read from its own open connections. Remembered so the helper can
+        dial it when the phone is on Wi-Fi but the network hides it (campus Wi-Fi blocks Bonjour discovery)."""
+        if self.rsd is None:
+            return None
+        names, seen, found = {}, [], None
+
+        async def watch(mon):
+            nonlocal found
+            async for ev in mon:
+                if isinstance(ev, InterfaceDetectionEvent):
+                    names[ev.interface_index] = ev.name
+                elif isinstance(ev, ConnectionDetectionEvent):
+                    a = ev.local_address.address
+                    if isinstance(a, IPv4Address) and not (a.is_unspecified or a.is_link_local or a.is_loopback):
+                        seen.append((ev.interface_index, str(a)))
+                found = next((ip for i, ip in seen if names.get(i) == "en0"), None)
+                if found:
+                    return
+
+        with contextlib.suppress(Exception):  # timeout, or no Wi-Fi: simply no address this time
+            async with DvtProvider(self.rsd) as dvt, NetworkMonitor(dvt) as mon:
+                await asyncio.wait_for(watch(mon), wait)
+        return found
 
     async def enable_wifi(self) -> None:
         """Let the phone connect over Wi-Fi later (needs one USB pairing first; tunnel needs iOS 17.4+)."""
@@ -304,6 +349,9 @@ class FakePhone(Phone):
 
     async def prepare(self, tunnel_wait: float = 30) -> None:
         await asyncio.sleep(0.5)
+
+    async def wifi_ip(self, wait: float = 3) -> str | None:
+        return None
 
     async def enable_wifi(self) -> None:
         pass

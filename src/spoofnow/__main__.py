@@ -82,7 +82,7 @@ def run() -> None:
     if cmd == "tunneld":
         if len(sys.argv) > 2:
             _daemonize(sys.argv[2])
-        if len(sys.argv) > 3:  # phones at fixed addresses (Tailscale); root has its own home, so the path comes in
+        if len(sys.argv) > 3:  # phones at remembered Wi-Fi addresses; root has its own home, so the path comes in
             from .remote_tunnel import install
 
             install(sys.argv[3])

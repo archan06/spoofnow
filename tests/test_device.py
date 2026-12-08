@@ -14,3 +14,18 @@ def test_explain_maps_known_failures():
 
 if __name__ == "__main__":
     test_explain_maps_known_failures(); print("ok")
+
+
+def test_outdated_helpers_finds_only_old_builds(monkeypatch):
+    import subprocess as sp
+
+    from spoofnow import device
+    ps = "\n".join([
+        "  101 /A/SpoofNow.app/Contents/MacOS/SpoofNow tunneld /log",  # Dec 5 build: no marker
+        f"  102 /A/SpoofNow.app/Contents/MacOS/SpoofNow tunneld /log /addr 55 /awake {device.HELPER_VERSION}",
+        "  103 osascript -e do shell script \"/A/SpoofNow tunneld /log\" with administrator privileges",
+        "  104 /usr/bin/python3 -m spoofnow tunneld /log /addr 55 /awake helper-v1",  # dev run, older marker
+        "  105 /usr/sbin/somethingelse tunneld",
+    ])
+    monkeypatch.setattr(device.subprocess, "run", lambda *a, **k: sp.CompletedProcess(a, 0, stdout=ps))
+    assert device.outdated_helpers() == [101, 104]
