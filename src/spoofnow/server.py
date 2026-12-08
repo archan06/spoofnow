@@ -200,6 +200,15 @@ class App:
             self.store.set_secret("wifi_ip", old.get("wifi_ip"))
             self.write_addresses()
 
+    async def forget_device(self, udid: str):
+        """Drop a phone from the device list; if it was the one the helper dials, stop dialing it."""
+        self.store.set_secret("devices", [d for d in self.store.secret("devices") or [] if d["udid"] != udid])
+        if udid == self.store.secret("last_udid"):
+            self.store.set_secret("last_udid", None)
+            self.store.set_secret("wifi_ip", None)
+            self.write_addresses()
+        await self.broadcast()
+
     async def use_device(self, udid: str):
         """Switch to a phone from the device list: the helper dials its last address, the watcher waits 60 s for it."""
         devices = self.store.secret("devices") or []
@@ -568,6 +577,11 @@ def create_app(store: Store | None = None) -> FastAPI:
     @api.post("/api/device/use")
     async def use_device(body: UseDevice):
         await state.use_device(body.udid)
+        return state.state()
+
+    @api.delete("/api/devices/{udid}")
+    async def forget_device(udid: str):
+        await state.forget_device(udid)
         return state.state()
 
     @api.post("/api/device/wifi")

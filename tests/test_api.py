@@ -53,3 +53,5 @@ def test_use_device_picks_a_remembered_phone(tmp_path, monkeypatch):
         assert store.secret("last_udid") == "A" and store.secret("wifi_ip") == "10.0.0.5"
         c.post("/api/device/use", json={"udid": "B"})
         assert store.secret("last_udid") == "B" and store.secret("wifi_ip") is None
+        assert [k["udid"] for k in c.delete("/api/devices/B").json()["known"]] == ["A"]
+        assert store.secret("last_udid") is None

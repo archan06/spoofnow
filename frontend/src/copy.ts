@@ -124,6 +124,9 @@ export const copy = {
     known: "Your devices",
     switchTo: (name: string) => `Connect to ${name}`,
     current: "Connected",
+    forget: "Forget",
+    forgetLabel: (name: string) => `Forget ${name}`,
+    noOld: "No other devices yet. Phones you connect show up here.",
     settings: "Settings",
   },
 

@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import QRCode from "qrcode"
 import { Bike, Car, Check, ChevronDown, Clock, Copy, Footprints, Info, Pause, Pencil, Play, Plus, Square, Trash2, X } from "lucide-react"
-import { api, fmtCoord, type HistoryItem, type LiveState, type Place, type Plan, type RemoteLinks, type RouteState, type Schedule, type Settings, type Spot } from "@/api"
+import { api, fmtCoord, modelName, type HistoryItem, type LiveState, type Place, type Plan, type RemoteLinks, type RouteState, type Schedule, type Settings, type Spot } from "@/api"
 import { copy, errorText } from "@/copy"
 import { stopKind, stopLabel } from "@/components/MapView"
 import { Button } from "@/components/ui/button"
@@ -382,7 +382,10 @@ export function DevicePill({ live, online, onConnect, onUse }: { live: LiveState
                     <li key={k.udid}>
                       <button type="button" disabled={current} onClick={() => { onUse(k.udid); setOpen(false) }} aria-label={current ? undefined : copy.device.switchTo(k.name)}
                         className="flex w-full cursor-pointer items-center gap-2 rounded-md px-1 py-1.5 text-left hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent">
-                        <span className="min-w-0 flex-1 truncate text-body text-ink">{k.name}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-body text-ink">{k.name}</span>
+                          {k.model && <span className="block truncate text-small text-ink-muted">{modelName(k.model)}</span>}
+                        </span>
                         {current && <span className="text-small text-ready">{copy.device.current}</span>}
                       </button>
                     </li>
@@ -398,7 +401,7 @@ export function DevicePill({ live, online, onConnect, onUse }: { live: LiveState
 }
 
 // ---- Settings ----
-export function SettingsPanel({ settings, onChange, onWifi, canWifi }: { settings: Settings; onChange: (s: Partial<Settings>) => void; onWifi: () => void; canWifi: boolean }) {
+export function SettingsPanel({ settings, onChange, onWifi, canWifi, known, onForget }: { settings: Settings; onChange: (s: Partial<Settings>) => void; onWifi: () => void; canWifi: boolean; known: LiveState["known"]; onForget: (udid: string) => void }) {
   return (
     <div className="flex flex-col gap-4 px-4 pb-4">
       <Toggle checked={settings.restore_on_quit} onChange={(v) => onChange({ restore_on_quit: v })}>{copy.settings.restoreOnQuit}</Toggle>
@@ -423,6 +426,22 @@ export function SettingsPanel({ settings, onChange, onWifi, canWifi }: { setting
         <Button variant="outline" size="lg" disabled={!canWifi} onClick={onWifi}>{copy.settings.wifi}</Button>
         <p className="text-small text-ink-muted">{copy.settings.wifiHint}</p>
       </div>
+      <section className="flex flex-col gap-1 border-t border-contour pt-4">
+        <h3 className="text-label font-medium text-ink-muted">{copy.device.known}</h3>
+        {known.length === 0 ? <p className="text-small text-ink-muted">{copy.device.noOld}</p> : (
+          <ul className="divide-y divide-contour">
+            {known.map((k) => (
+              <li key={k.udid} className="flex items-center gap-2 py-1.5">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-body text-ink">{k.name}</span>
+                  {k.model && <span className="block truncate text-small text-ink-muted">{modelName(k.model)}</span>}
+                </span>
+                <Button variant="ghost" size="lg" onClick={() => onForget(k.udid)} aria-label={copy.device.forgetLabel(k.name)}>{copy.device.forget}</Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
       <RemoteSection settings={settings} onChange={onChange} />
     </div>
   )

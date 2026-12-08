@@ -256,6 +256,8 @@ export default function App() {
             <SettingsPanel
               settings={settings}
               canWifi={live.device?.connection === "usb"}
+              known={live.known.filter((k) => k.udid !== live.device?.udid)}
+              onForget={(udid) => api.forgetDevice(udid).catch(showError)}
               onChange={async (c) => { setSettings((s) => ({ ...s, ...c })); try { setSettings(await api.updateSettings(c)) } catch (e) { showError(e) } }}
               onWifi={async () => { try { await api.wifi(); toast.success(copy.settings.wifiOn) } catch (e) { showError(e) } }}
             />
