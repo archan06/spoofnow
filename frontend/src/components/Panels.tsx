@@ -1,8 +1,9 @@
-import { useEffect, useId, useState, type ReactNode } from "react"
+import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import QRCode from "qrcode"
 import { Bike, Car, Check, ChevronDown, Clock, Copy, Footprints, Info, Pause, Pencil, Play, Plus, Square, Trash2, X } from "lucide-react"
-import { api, fmtCoord, modelName, type HistoryItem, type LiveState, type Place, type Plan, type RemoteLinks, type RouteState, type Schedule, type Settings, type Spot, type TailscaleDevice } from "@/api"
+import { toast } from "sonner"
+import { api, ApiError, fmtCoord, modelName, type HistoryItem, type LiveState, type Place, type Plan, type RemoteLinks, type RouteState, type Schedule, type Settings, type Spot, type TailscaleDevice } from "@/api"
 import { copy, errorText } from "@/copy"
 import { stopKind, stopLabel } from "@/components/MapView"
 import { Button } from "@/components/ui/button"
@@ -358,9 +359,56 @@ function DeviceSub({ k }: { k: LiveState["known"][number] }) {
   )
 }
 
+// Right-click a phone in a device list -> Rename. The name is only kept in SpoofNow; the model line stays.
+function useRename() {
+  const [menu, setMenu] = useState<{ udid: string; x: number; y: number } | null>(null)
+  const [editing, setEditing] = useState<string | null>(null)
+  useEffect(() => {
+    if (!menu) return
+    const close = () => setMenu(null)
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close()
+    window.addEventListener("click", close)
+    window.addEventListener("keydown", onKey)
+    window.addEventListener("blur", close)
+    return () => { window.removeEventListener("click", close); window.removeEventListener("keydown", onKey); window.removeEventListener("blur", close) }
+  }, [menu])
+  return {
+    editing,
+    open: (udid: string) => (e: React.MouseEvent) => { e.preventDefault(); setMenu({ udid, x: e.clientX, y: e.clientY }) },
+    menu: menu && createPortal(
+      <div role="menu" className="glass fixed z-50 min-w-32 rounded-lg p-1" style={{ left: menu.x, top: menu.y }}>
+        <button type="button" role="menuitem" autoFocus onClick={() => { setEditing(menu.udid); setMenu(null) }}
+          className="w-full cursor-pointer rounded-md px-3 py-1.5 text-left text-body text-ink hover:bg-muted focus-visible:bg-muted focus-visible:outline-none">
+          {copy.device.rename}
+        </button>
+      </div>, document.body),
+    field: (k: LiveState["known"][number]) => <RenameField k={k} onDone={() => setEditing(null)} />,
+  }
+}
+
+function RenameField({ k, onDone }: { k: LiveState["known"][number]; onDone: () => void }) {
+  const done = useRef(false) // Enter or Esc ends it; the blur that may follow must not save again
+  const save = (name: string) => {
+    if (done.current) return
+    done.current = true
+    if (name.trim() !== k.name) api.renameDevice(k.udid, name).catch((e: ApiError) => toast.error(errorText(e.code, e.message)))
+    onDone()
+  }
+  return (
+    <form className="px-1 py-1" onSubmit={(e) => { e.preventDefault(); save(new FormData(e.currentTarget).get("name") as string) }}>
+      <input name="name" defaultValue={k.name} autoFocus maxLength={60} aria-label={copy.device.renameLabel(k.name)} title={copy.device.renameHint}
+        onFocus={(e) => e.currentTarget.select()} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), done.current = true, onDone())}
+        onBlur={(e) => save(e.currentTarget.value)}
+        className="h-8 w-full rounded-md border border-contour bg-deep/60 px-2 text-body text-ink" />
+      <DeviceSub k={k} />
+    </form>
+  )
+}
+
 // ---- Device (top-left pill; details open below it, and on their own when something needs the user) ----
 export function DevicePill({ live, online, onConnect, onUse, onDisconnect }: { live: LiveState; online: boolean; onConnect: () => void; onUse: (udid: string) => void; onDisconnect: () => void }) {
   const [open, setOpen] = useState(false)
+  const rename = useRename()
   const d = live.device
   const waitingName = live.waiting && live.known.find((k) => k.udid === live.waiting)?.name
   const busy = online && (live.phase === "connecting" || !!waitingName)
@@ -400,8 +448,9 @@ export function DevicePill({ live, online, onConnect, onUse, onDisconnect }: { l
               <ul>
                 {live.known.map((k) => {
                   const current = k.udid === d?.udid || k.udid === live.waiting
+                  if (rename.editing === k.udid) return <li key={k.udid}>{rename.field(k)}</li>
                   return (
-                    <li key={k.udid}>
+                    <li key={k.udid} onContextMenu={rename.open(k.udid)}>
                       <button type="button" disabled={current} onClick={() => { onUse(k.udid); setOpen(false) }} aria-label={current ? undefined : copy.device.switchTo(k.name)}
                         className="flex w-full cursor-pointer items-center gap-2 rounded-md px-1 py-1.5 text-left hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent">
                         <span className="min-w-0 flex-1">
@@ -414,6 +463,7 @@ export function DevicePill({ live, online, onConnect, onUse, onDisconnect }: { l
                   )
                 })}
               </ul>
+              {rename.menu}
             </section>
           )}
         </div>
@@ -424,6 +474,7 @@ export function DevicePill({ live, online, onConnect, onUse, onDisconnect }: { l
 
 // ---- Settings ----
 export function SettingsPanel({ settings, onChange, onWifi, canWifi, known, onForget }: { settings: Settings; onChange: (s: Partial<Settings>) => void; onWifi: () => void; canWifi: boolean; known: LiveState["known"]; onForget: (udid: string) => void }) {
+  const rename = useRename()
   return (
     <div className="flex flex-col gap-4 px-4 pb-4">
       <Toggle checked={settings.restore_on_quit} onChange={(v) => onChange({ restore_on_quit: v })}>{copy.settings.restoreOnQuit}</Toggle>
@@ -452,8 +503,8 @@ export function SettingsPanel({ settings, onChange, onWifi, canWifi, known, onFo
         <h3 className="text-label font-medium text-ink-muted">{copy.device.known}</h3>
         {known.length === 0 ? <p className="text-small text-ink-muted">{copy.device.noOld}</p> : (
           <ul className="divide-y divide-contour">
-            {known.map((k) => (
-              <li key={k.udid} className="flex items-center gap-2 py-1.5">
+            {known.map((k) => rename.editing === k.udid ? <li key={k.udid} className="py-1.5">{rename.field(k)}</li> : (
+              <li key={k.udid} className="flex items-center gap-2 py-1.5" onContextMenu={rename.open(k.udid)}>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-body text-ink">{k.name}</span>
                   <DeviceSub k={k} />
@@ -463,6 +514,7 @@ export function SettingsPanel({ settings, onChange, onWifi, canWifi, known, onFo
             ))}
           </ul>
         )}
+        {rename.menu}
       </section>
       <RemoteSection settings={settings} onChange={onChange} />
     </div>

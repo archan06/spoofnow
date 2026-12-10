@@ -84,6 +84,7 @@ export const api = {
   disconnect: () => call<LiveState>("POST", "/device/disconnect"),
   tailscale: () => call<{ running: boolean; devices: TailscaleDevice[] }>("GET", "/tailscale"),
   useDevice: (udid: string) => call<LiveState>("POST", "/device/use", { udid }),
+  renameDevice: (udid: string, name: string) => call<LiveState>("PATCH", `/devices/${encodeURIComponent(udid)}`, { name }),
   forgetDevice: (udid: string) => call<LiveState>("DELETE", `/devices/${encodeURIComponent(udid)}`),
   setLocation: (s: Spot) => call<LiveState>("POST", "/location", s),
   restore: () => call<LiveState>("POST", "/location/clear"),

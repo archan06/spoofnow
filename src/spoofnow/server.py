@@ -64,6 +64,10 @@ class Rename(BaseModel):
     name: str = Field(min_length=1, max_length=120)
 
 
+class Nickname(BaseModel):
+    name: str = Field(max_length=60)  # empty: back to the phone's own name
+
+
 class UseDevice(BaseModel):
     udid: str = Field(min_length=1, max_length=64)
 
@@ -108,15 +112,20 @@ class App:
     def state(self):
         return {
             "phase": self.phase,
-            "device": self.phone.info if self.phone else None,
+            "device": self.phone and {**self.phone.info, "name": self.nickname(self.phone.info.get("udid")) or self.phone.info.get("name")},
             "error": self.error,
             "location": self.location,
             "route": self.route and {k: v for k, v in self.route.items() if k != "points"},
-            "known": [{k: d.get(k) for k in ("udid", "name", "model", "wifi_allowed")} for d in self.store.secret("devices") or []],
+            "known": [{**{k: d.get(k) for k in ("udid", "model", "wifi_allowed")}, "name": d.get("nickname") or d.get("name")}
+                      for d in self.store.secret("devices") or []],
             "held": self.held(),
             "link": self.link if self.phone else None,
             "waiting": None if self.phone or not self.wanted or time.monotonic() > self.wanted[1] else self.wanted[0],
         }
+
+    def nickname(self, udid) -> str | None:
+        """The name the user gave a phone in SpoofNow (the phone's own name is kept and shown when there is none)."""
+        return next((d.get("nickname") for d in self.store.secret("devices") or [] if d["udid"] == udid), None)
 
     def held(self) -> bool:
         """The user pressed Disconnect: don't connect to any phone until they pick one or press Connect."""
@@ -677,6 +686,12 @@ def create_app(store: Store | None = None) -> FastAPI:
             devices.append({"name": name, "os": d.get("OS"), "ip": ip, "online": bool(d.get("Online"))})
         devices.sort(key=lambda d: (not d["online"], d["name"]))
         return {"running": True, "devices": devices}
+
+    @api.patch("/api/devices/{udid}")
+    async def rename_device(udid: str, body: Nickname):
+        state.update_device(udid, nickname=body.name.strip() or None)
+        await state.broadcast()
+        return state.state()
 
     @api.delete("/api/devices/{udid}")
     async def forget_device(udid: str):

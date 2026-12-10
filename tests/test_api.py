@@ -86,3 +86,13 @@ tcp4       0      0  100.64.1.2.8766        100.103.161.76.50111   ESTABLISHED
 tcp4       0      0  192.168.1.251.64437    192.168.1.250.49152    ESTABLISHED"""
     assert not tailscale_tunnel(out, "100.103.161.76")  # only the phone remote page, not a tunnel
     assert tailscale_tunnel(out + "\ntcp4       0      0  100.64.1.2.64450       100.103.161.76.51524   ESTABLISHED", "100.103.161.76")
+
+
+def test_rename_device_keeps_phone_name_and_model(tmp_path):
+    store = Store(tmp_path / "t.db")
+    store.set_secret("devices", [{"udid": "A", "name": "iPad", "model": "iPhone15,4"}])
+    with TestClient(create_app(store), client=LOCAL) as c:
+        k = c.patch("/api/devices/A", json={"name": " Alex's 15 "}).json()["known"][0]
+        assert k["name"] == "Alex's 15" and k["model"] == "iPhone15,4"
+        assert store.secret("devices")[0]["name"] == "iPad"  # the phone's own name stays underneath
+        assert c.patch("/api/devices/A", json={"name": ""}).json()["known"][0]["name"] == "iPad"
