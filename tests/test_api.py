@@ -55,3 +55,25 @@ def test_use_device_picks_a_remembered_phone(tmp_path, monkeypatch):
         assert store.secret("last_udid") == "B" and store.secret("wifi_ip") is None
         assert [k["udid"] for k in c.delete("/api/devices/B").json()["known"]] == ["A"]
         assert store.secret("last_udid") is None
+
+
+def test_disconnect_holds_until_connect_or_pick(tmp_path, monkeypatch):
+    import json
+    addresses = tmp_path / "addresses.json"
+    monkeypatch.setattr("spoofnow.server.ADDRESSES_FILE", addresses)  # not the real helper's file
+    store = Store(tmp_path / "t.db")
+    store.set_secret("devices", [{"udid": "A", "name": "Alex's iPhone", "model": None, "wifi_ip": "10.0.0.5"}])
+    store.set_secret("last_udid", "A")
+    store.set_secret("wifi_ip", "10.0.0.5")
+    store.update_settings({"lid_awake": "off"})
+    app = create_app(store)
+    app.state.app.ensure_helper = lambda: __import__("asyncio").sleep(0)  # no root helper (password prompt) in tests
+    with TestClient(app, client=LOCAL) as c:
+        s = c.post("/api/device/disconnect").json()
+        assert s["held"] and s["device"] is None and json.loads(addresses.read_text()) == []
+        assert not app.state.app.remote_known()
+        s = c.post("/api/device/connect").json()
+        assert not s["held"] and json.loads(addresses.read_text()) == [{"ip": "10.0.0.5", "udid": "A"}]
+        c.post("/api/device/disconnect")
+        s = c.post("/api/device/use", json={"udid": "A"}).json()
+        assert not s["held"] and s["waiting"] == "A"

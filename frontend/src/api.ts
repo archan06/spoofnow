@@ -45,7 +45,10 @@ export interface LiveState {
   location: Spot | null
   route: RouteState | null
   known: { udid: string; name: string; model: string | null }[] // phones connected before, most recent first
+  held: boolean // Disconnect pressed: no phone is picked up until Connect or a pick from the list
+  waiting: string | null // udid of a phone picked from the list that hasn't shown up yet
 }
+export interface TailscaleDevice { name: string; os: string | null; ip: string | null; online: boolean }
 export interface RouteStart { coordinates: LngLat[]; speed_kmh: number; loop: boolean; jitter_m: number; mode: string; road_kmh: number[] | null; lights: number[] | null }
 export interface Plan { coordinates: LngLat[]; distance_m: number; duration_s: number; fixed_s: number; speed_kmh: number; road_kmh: number[] | null; lights: number[] | null }
 export interface SearchHit { name: string; lat: number; lon: number }
@@ -77,6 +80,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 export const api = {
   connect: () => call<LiveState>("POST", "/device/connect"),
   wifi: () => call("POST", "/device/wifi"),
+  disconnect: () => call<LiveState>("POST", "/device/disconnect"),
+  tailscale: () => call<{ running: boolean; devices: TailscaleDevice[] }>("GET", "/tailscale"),
   useDevice: (udid: string) => call<LiveState>("POST", "/device/use", { udid }),
   forgetDevice: (udid: string) => call<LiveState>("DELETE", `/devices/${encodeURIComponent(udid)}`),
   setLocation: (s: Spot) => call<LiveState>("POST", "/location", s),
@@ -101,7 +106,7 @@ export const api = {
   deleteSchedule: (id: number) => call("DELETE", `/schedules/${id}`),
 }
 
-const EMPTY: LiveState = { phase: "disconnected", device: null, error: null, location: null, route: null, known: [] }
+const EMPTY: LiveState = { phase: "disconnected", device: null, error: null, location: null, route: null, known: [], held: false, waiting: null }
 
 /** Live backend state over the WebSocket; reconnects every 2 s if the socket drops. */
 export function useLiveState(): [LiveState, boolean] {

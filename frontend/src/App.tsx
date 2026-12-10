@@ -220,7 +220,7 @@ export default function App() {
 
       {/* top: one command bar in the middle (device · search · mode) */}
       <div className="glass absolute top-4 left-1/2 z-10 flex w-[min(720px,calc(100%-32px))] -translate-x-1/2 items-center rounded-full">
-        <DevicePill live={live} online={online} onConnect={() => api.connect().catch(showError)} onUse={(udid) => api.useDevice(udid).catch(showError)} />
+        <DevicePill live={live} online={online} onConnect={() => api.connect().catch(showError)} onUse={(udid) => api.useDevice(udid).catch(showError)} onDisconnect={() => api.disconnect().catch(showError)} />
         <span className="h-5 w-px bg-contour" aria-hidden />
         <div className="min-w-0 flex-1">
           <SearchBar ref={search} placeholder={isRoute ? copy.search.placeholderRoute : copy.search.placeholder} onChoose={choose} />

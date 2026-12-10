@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import time
@@ -24,6 +25,8 @@ from . import geo
 from .device import (ADDRESSES_FILE, AWAKE_FILE, DeviceError, FakePhone, Phone, explain, outdated_helpers,
                      start_tunneld, stop_tunneld, tunnel_udids, tunneld_running)
 from .store import DATA_DIR, Store
+
+TAILSCALE_CLI = ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"]
 
 USER_AGENT = "SpoofNow/0.1 (personal desktop app)"
 OSRM = {"walk": "routed-foot", "cycle": "routed-bike", "drive": "routed-car"}
@@ -101,7 +104,13 @@ class App:
             "location": self.location,
             "route": self.route and {k: v for k, v in self.route.items() if k != "points"},
             "known": [{k: d.get(k) for k in ("udid", "name", "model")} for d in self.store.secret("devices") or []],
+            "held": self.held(),
+            "waiting": None if self.phone or not self.wanted or time.monotonic() > self.wanted[1] else self.wanted[0],
         }
+
+    def held(self) -> bool:
+        """The user pressed Disconnect: don't connect to any phone until they pick one or press Connect."""
+        return bool(self.store.secret("hold"))
 
     def sync_awake(self):
         """Tell the root helper whether to keep the Mac awake with the lid closed (it polls the file)."""
@@ -114,7 +123,7 @@ class App:
 
     def remote_known(self) -> bool:
         st = self.store
-        return bool(st.secret("last_udid") and (st.secret("wifi_ip") or st.settings()["phone_address"].strip()))
+        return not self.held() and bool(st.secret("last_udid") and (st.secret("wifi_ip") or st.settings()["phone_address"].strip()))
 
     async def ensure_helper(self):
         """Lid-closed wake and phones away from the cable (remembered Wi-Fi/Tailscale addresses, which only the
@@ -160,7 +169,7 @@ class App:
                         await self.switch_link()
                 # a phone picked from the list: wait up to 60 s for it instead of grabbing another one
                 want = self.wanted and time.monotonic() < self.wanted[1] and self.wanted[0]
-                if not self.phone and serials and not (want and want not in serials):
+                if not self.phone and serials and not self.held() and not (want and want not in serials):
                     last = self.store.secret("last_udid")
                     async with self.lock:
                         phone = Phone()
@@ -179,7 +188,7 @@ class App:
         """Tell the root tunnel helper where to dial the phone when it isn't found on its own: its last Wi-Fi
         address (some networks block the Bonjour announcement) and its Tailscale address (away from home)."""
         udid = self.store.secret("last_udid")
-        ips = [self.store.secret("wifi_ip"), self.store.settings()["phone_address"].strip()]
+        ips = [] if self.held() else [self.store.secret("wifi_ip"), self.store.settings()["phone_address"].strip()]
         with contextlib.suppress(OSError):
             ADDRESSES_FILE.write_text(json.dumps([{"ip": ip, "udid": udid} for ip in ips if ip and udid]))
 
@@ -217,6 +226,7 @@ class App:
             raise DeviceError("no_device", "not a remembered device")
         if self.route_task:
             await self.stop_route()
+        self.store.set_secret("hold", False)
         self.store.set_secret("last_udid", udid)
         self.store.set_secret("wifi_ip", d.get("wifi_ip"))
         self.write_addresses()
@@ -226,6 +236,27 @@ class App:
                 await self.drop_phone()
         else:
             await self.broadcast()
+        await self.ensure_helper()
+
+    async def disconnect(self):
+        """Let go of the phone (its real location comes back) and stay off every phone, plugged in or remembered."""
+        await self.stop_route()
+        self.store.set_secret("hold", True)
+        self.wanted = None
+        self.write_addresses()  # the helper stops dialing remembered addresses
+        async with self.lock:
+            if self.phone and self.phase == "ready" and self.location:
+                with contextlib.suppress(Exception):
+                    await self.phone.clear_location()
+            self.error = None
+            await self.drop_phone()
+
+    async def unhold(self):
+        """Connect pressed after Disconnect: phones may be picked up again."""
+        self.store.set_secret("hold", False)
+        self.auto_next, self.error = 0.0, None
+        self.write_addresses()
+        await self.broadcast()
         await self.ensure_helper()
 
     async def switch_link(self):
@@ -564,6 +595,9 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     @api.post("/api/device/connect")
     async def connect():
+        if state.held():  # the watcher connects within a few seconds; the UI shows that as connecting
+            await state.unhold()
+            return state.state()
         async with state.lock:
             try:
                 await state.ensure_ready()
@@ -578,6 +612,32 @@ def create_app(store: Store | None = None) -> FastAPI:
     async def use_device(body: UseDevice):
         await state.use_device(body.udid)
         return state.state()
+
+    @api.post("/api/device/disconnect")
+    async def disconnect():
+        await state.disconnect()
+        return state.state()
+
+    @api.get("/api/tailscale")
+    async def tailscale_devices():
+        """Devices on this Mac's tailnet (from the Tailscale CLI), so the phone's 100.x address can be picked, not typed."""
+        exe = shutil.which("tailscale") or next((p for p in TAILSCALE_CLI if Path(p).exists()), None)
+        if not exe:
+            return {"running": False, "devices": []}
+        try:
+            out = await asyncio.to_thread(subprocess.run, [exe, "status", "--json"], capture_output=True, text=True, timeout=5)
+            data = json.loads(out.stdout)
+        except (subprocess.SubprocessError, OSError, ValueError):
+            return {"running": False, "devices": []}
+        if data.get("BackendState") != "Running":
+            return {"running": False, "devices": []}
+        devices = []
+        for d in (data.get("Peer") or {}).values():
+            ip = next((ip for ip in d.get("TailscaleIPs") or [] if "." in ip), None)
+            name = (d.get("DNSName") or "").split(".")[0] or d.get("HostName")
+            devices.append({"name": name, "os": d.get("OS"), "ip": ip, "online": bool(d.get("Online"))})
+        devices.sort(key=lambda d: (not d["online"], d["name"]))
+        return {"running": True, "devices": devices}
 
     @api.delete("/api/devices/{udid}")
     async def forget_device(udid: str):

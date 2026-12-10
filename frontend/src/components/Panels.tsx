@@ -2,10 +2,11 @@ import { useEffect, useId, useState, type ReactNode } from "react"
 import { createPortal } from "react-dom"
 import QRCode from "qrcode"
 import { Bike, Car, Check, ChevronDown, Clock, Copy, Footprints, Info, Pause, Pencil, Play, Plus, Square, Trash2, X } from "lucide-react"
-import { api, fmtCoord, modelName, type HistoryItem, type LiveState, type Place, type Plan, type RemoteLinks, type RouteState, type Schedule, type Settings, type Spot } from "@/api"
+import { api, fmtCoord, modelName, type HistoryItem, type LiveState, type Place, type Plan, type RemoteLinks, type RouteState, type Schedule, type Settings, type Spot, type TailscaleDevice } from "@/api"
 import { copy, errorText } from "@/copy"
 import { stopKind, stopLabel } from "@/components/MapView"
 import { Button } from "@/components/ui/button"
+import { Loader } from "@/components/ui/loader"
 import { Slider } from "@/components/ui/slider"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { cn } from "@/lib/utils"
@@ -347,37 +348,45 @@ export function HistoryPanel({ history, schedules, onPick, onClear, onCancelSche
 }
 
 // ---- Device (top-left pill; details open below it, and on their own when something needs the user) ----
-export function DevicePill({ live, online, onConnect, onUse }: { live: LiveState; online: boolean; onConnect: () => void; onUse: (udid: string) => void }) {
+export function DevicePill({ live, online, onConnect, onUse, onDisconnect }: { live: LiveState; online: boolean; onConnect: () => void; onUse: (udid: string) => void; onDisconnect: () => void }) {
   const [open, setOpen] = useState(false)
   const d = live.device
+  const waitingName = live.waiting && live.known.find((k) => k.udid === live.waiting)?.name
+  const busy = online && (live.phase === "connecting" || !!waitingName)
   const state = !online ? copy.errors.offline
+    : live.held ? copy.device.held
+    : waitingName ? copy.device.connectingTo(waitingName)
     : live.phase === "ready" ? copy.device.ready
     : live.phase === "connecting" ? copy.device.connecting
     : live.phase === "found" ? copy.device.found
     : copy.device.disconnectedHint
   const dot = !online || live.error ? "bg-error" : live.phase === "ready" ? "bg-ready" : live.phase === "disconnected" ? "bg-ink-muted" : "bg-warn"
-  const needsUser = !online || !!live.error || live.phase === "found" || live.phase === "connecting"
+  const needsUser = !online || !!live.error || live.phase === "found" || busy
   return (
     <div className="relative">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open || needsUser}
         className="flex h-11 cursor-pointer items-center gap-2 rounded-l-full pr-3 pl-4 text-label font-medium text-ink hover:bg-ink/5">
-        <span className={cn("size-2 shrink-0 rounded-full", dot, live.phase === "ready" && "shadow-[0_0_0_3px_color-mix(in_oklab,var(--ready)_25%,transparent)]")} aria-hidden />
-        <span className="max-w-[120px] truncate max-[760px]:sr-only">{d ? d.name : copy.device.none}</span>
+        {busy ? <Loader size={14} label={copy.device.connectingShort} className="text-warn" />
+          : <span className={cn("size-2 shrink-0 rounded-full", dot, live.phase === "ready" && "shadow-[0_0_0_3px_color-mix(in_oklab,var(--ready)_25%,transparent)]")} aria-hidden />}
+        <span className="max-w-[120px] truncate max-[760px]:sr-only">{d ? d.name : waitingName || copy.device.none}</span>
+        {busy && <span className="text-ink-muted max-[760px]:sr-only">{copy.device.connectingShort}…</span>}
         <ChevronDown className={cn("size-3.5 text-ink-muted transition-transform", (open || needsUser) && "rotate-180")} aria-hidden />
       </button>
       {(open || needsUser) && (
         <div className="glass absolute top-[52px] left-0 z-20 w-72 rounded-2xl p-4" role="status" aria-live="polite">
-          <p className="truncate text-body font-medium text-ink">{d ? d.name : copy.device.disconnected}</p>
+          <p className="flex items-center gap-2 truncate text-body font-medium text-ink">{busy && <Loader size={16} label={copy.device.connectingShort} className="text-warn" />}{d ? d.name : waitingName || copy.device.disconnected}</p>
           <p className="text-label text-ink-muted">{d ? `${copy.device.ios(d.ios)}, ${d.connection === "usb" ? copy.device.usb : copy.device.wifi}. ${state}` : state}</p>
           {live.phase === "connecting" && <p className="text-label text-ink-muted">{copy.device.connectingHint}</p>}
           {live.error && <p className="mt-2 text-label text-error" role="alert">{errorText(live.error.code, live.error.message)}</p>}
           {live.phase === "found" && <Button variant="outline" size="lg" className="mt-3 w-full rounded-full" onClick={onConnect}>{copy.device.connect}</Button>}
+          {live.held && <Button variant="outline" size="lg" className="mt-3 w-full rounded-full" onClick={onConnect}>{copy.device.reconnect}</Button>}
+          {(d || busy) && <Button variant="ghost" size="lg" className="mt-2 w-full rounded-full text-ink-muted" onClick={() => { onDisconnect(); setOpen(false) }}>{copy.device.disconnect}</Button>}
           {live.known.length > 0 && (
             <section className="mt-3 border-t border-contour pt-3">
               <h3 className="mb-1 text-small font-medium text-ink-muted">{copy.device.known}</h3>
               <ul>
                 {live.known.map((k) => {
-                  const current = k.udid === d?.udid
+                  const current = k.udid === d?.udid || k.udid === live.waiting
                   return (
                     <li key={k.udid}>
                       <button type="button" disabled={current} onClick={() => { onUse(k.udid); setOpen(false) }} aria-label={current ? undefined : copy.device.switchTo(k.name)}
@@ -386,7 +395,7 @@ export function DevicePill({ live, online, onConnect, onUse }: { live: LiveState
                           <span className="block truncate text-body text-ink">{k.name}</span>
                           {k.model && <span className="block truncate text-small text-ink-muted">{modelName(k.model)}</span>}
                         </span>
-                        {current && <span className="text-small text-ready">{copy.device.current}</span>}
+                        {current && (d && !busy ? <span className="text-small text-ready">{copy.device.current}</span> : <Loader size={14} label={copy.device.connectingShort} className="text-warn" />)}
                       </button>
                     </li>
                   )
@@ -493,6 +502,41 @@ function RemoteSection({ settings, onChange }: { settings: Settings; onChange: (
       </div>
       {addrMsg && <p className={cn("text-small", addrMsg === copy.settings.phoneAddressBad ? "text-error" : "text-ink")} role="status">{addrMsg}</p>}
       <p className="text-small text-ink-muted">{copy.settings.phoneAddressHint}</p>
+      <TailscaleDevices current={settings.phone_address} onUse={(ip) => { setAddr(ip); setAddrMsg(""); onChange({ phone_address: ip }) }} />
     </section>
+  )
+}
+
+// ---- Devices on this Mac's tailnet; pick the phone to fill in its address ----
+function TailscaleDevices({ current, onUse }: { current: string; onUse: (ip: string) => void }) {
+  const [ts, setTs] = useState<{ running: boolean; devices: TailscaleDevice[] } | null>(null)
+  useEffect(() => {
+    const load = () => api.tailscale().then(setTs).catch(() => setTs(null))
+    load()
+    const t = window.setInterval(load, 10000) // online/offline changes while Settings is open
+    return () => clearInterval(t)
+  }, [])
+  if (!ts) return null
+  return (
+    <div className="mt-2 flex flex-col gap-1">
+      <h4 className="text-label font-medium text-ink-muted">{copy.settings.tsDevices}</h4>
+      {!ts.running ? <p className="text-small text-ink-muted">{copy.settings.tsOff}</p>
+        : ts.devices.length === 0 ? <p className="text-small text-ink-muted">{copy.settings.tsNone}</p> : (
+        <ul className="divide-y divide-contour">
+          {ts.devices.map((t) => (
+            <li key={t.ip ?? t.name} className="flex items-center gap-2 py-1.5">
+              <span className={cn("size-2 shrink-0 rounded-full", t.online ? "bg-ready" : "bg-ink-muted")} aria-label={t.online ? copy.settings.tsOnline : copy.settings.tsOffline} role="img" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-body text-ink">{t.name}</span>
+                <span className="block truncate text-small text-ink-muted tabular">{[t.os, t.ip, t.online ? copy.settings.tsOnline : copy.settings.tsOffline].filter(Boolean).join(" · ")}</span>
+              </span>
+              {t.ip && (t.ip === current.trim()
+                ? <span className="text-small text-ready">{copy.settings.tsUsing}</span>
+                : t.os === "iOS" && <Button variant="ghost" size="lg" onClick={() => onUse(t.ip!)} aria-label={copy.settings.tsUseLabel(t.name)}>{copy.settings.tsUse}</Button>)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }
