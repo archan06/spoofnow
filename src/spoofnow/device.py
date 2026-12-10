@@ -280,6 +280,15 @@ class Phone:
                 await asyncio.wait_for(watch(mon), wait)
         return found
 
+    async def wifi_allowed(self) -> bool | None:
+        """Whether the phone accepts Wi-Fi connections (the "Allow Wi-Fi connection" switch); None if it can't say."""
+        if self.info.get("connection") == "wifi":
+            return True
+        try:
+            return await self.lockdown.get_enable_wifi_connections()
+        except Exception:
+            return None
+
     async def enable_wifi(self) -> None:
         """Let the phone connect over Wi-Fi later (needs one USB pairing first; tunnel needs iOS 17.4+)."""
         try:
@@ -352,6 +361,9 @@ class FakePhone(Phone):
 
     async def wifi_ip(self, wait: float = 3) -> str | None:
         return None
+
+    async def wifi_allowed(self) -> bool | None:
+        return True
 
     async def enable_wifi(self) -> None:
         pass

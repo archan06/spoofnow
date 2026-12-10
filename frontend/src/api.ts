@@ -44,7 +44,8 @@ export interface LiveState {
   error: { code: string; message: string } | null
   location: Spot | null
   route: RouteState | null
-  known: { udid: string; name: string; model: string | null }[] // phones connected before, most recent first
+  known: { udid: string; name: string; model: string | null; wifi_allowed?: boolean | null }[] // phones connected before, most recent first
+  link: "usb" | "wifi" | "tailscale" | null // how the current phone is reached
   held: boolean // Disconnect pressed: no phone is picked up until Connect or a pick from the list
   waiting: string | null // udid of a phone picked from the list that hasn't shown up yet
 }
@@ -106,7 +107,7 @@ export const api = {
   deleteSchedule: (id: number) => call("DELETE", `/schedules/${id}`),
 }
 
-const EMPTY: LiveState = { phase: "disconnected", device: null, error: null, location: null, route: null, known: [], held: false, waiting: null }
+const EMPTY: LiveState = { phase: "disconnected", device: null, error: null, location: null, route: null, known: [], link: null, held: false, waiting: null }
 
 /** Live backend state over the WebSocket; reconnects every 2 s if the socket drops. */
 export function useLiveState(): [LiveState, boolean] {
@@ -145,7 +146,7 @@ const MODELS: Record<string, string> = {
   "iPhone14,6": "iPhone SE", "iPhone14,7": "iPhone 14", "iPhone14,8": "iPhone 14 Plus", "iPhone15,2": "iPhone 14 Pro",
   "iPhone15,3": "iPhone 14 Pro Max", "iPhone15,4": "iPhone 15", "iPhone15,5": "iPhone 15 Plus", "iPhone16,1": "iPhone 15 Pro",
   "iPhone16,2": "iPhone 15 Pro Max", "iPhone17,1": "iPhone 16 Pro", "iPhone17,2": "iPhone 16 Pro Max", "iPhone17,3": "iPhone 16",
-  "iPhone17,4": "iPhone 16 Plus", "iPhone17,5": "iPhone 16e",
+  "iPhone17,4": "iPhone 16 Plus", "iPhone17,5": "iPhone 16e", "iPhone18,1": "iPhone 17 Pro", "iPhone18,2": "iPhone 17 Pro Max", "iPhone18,3": "iPhone 17", "iPhone18,4": "iPhone Air",
 }
 export const modelName = (id: string | null) => (id ? MODELS[id] ?? id : "")
 

@@ -347,12 +347,24 @@ export function HistoryPanel({ history, schedules, onPick, onClear, onCancelSche
   )
 }
 
+// Model and whether the phone allows Wi-Fi connections, under its name in the device lists
+function DeviceSub({ k }: { k: LiveState["known"][number] }) {
+  const [text, color] = k.wifi_allowed === true ? [copy.device.wifiAllowed, "text-ready"]
+    : k.wifi_allowed === false ? [copy.device.wifiNotAllowed, "text-warn"] : [copy.device.wifiUnknown, "text-ink-muted"]
+  return (
+    <span className="block truncate text-small text-ink-muted">
+      {k.model && `${modelName(k.model)} · `}<span className={color}>{text}</span>
+    </span>
+  )
+}
+
 // ---- Device (top-left pill; details open below it, and on their own when something needs the user) ----
 export function DevicePill({ live, online, onConnect, onUse, onDisconnect }: { live: LiveState; online: boolean; onConnect: () => void; onUse: (udid: string) => void; onDisconnect: () => void }) {
   const [open, setOpen] = useState(false)
   const d = live.device
   const waitingName = live.waiting && live.known.find((k) => k.udid === live.waiting)?.name
   const busy = online && (live.phase === "connecting" || !!waitingName)
+  const linkLabel = live.link === "tailscale" ? copy.device.tailscale : live.link === "wifi" || d?.connection === "wifi" ? copy.device.wifi : copy.device.usb
   const state = !online ? copy.errors.offline
     : live.held ? copy.device.held
     : waitingName ? copy.device.connectingTo(waitingName)
@@ -370,12 +382,13 @@ export function DevicePill({ live, online, onConnect, onUse, onDisconnect }: { l
           : <span className={cn("size-2 shrink-0 rounded-full", dot, live.phase === "ready" && "shadow-[0_0_0_3px_color-mix(in_oklab,var(--ready)_25%,transparent)]")} aria-hidden />}
         <span className="max-w-[120px] truncate max-[760px]:sr-only">{d ? d.name : waitingName || copy.device.none}</span>
         {busy && <span className="text-ink-muted max-[760px]:sr-only">{copy.device.connectingShort}…</span>}
+        {d && !busy && <span className="rounded-full bg-ink/10 px-2 py-0.5 text-small text-ink-muted">{linkLabel}</span>}
         <ChevronDown className={cn("size-3.5 text-ink-muted transition-transform", (open || needsUser) && "rotate-180")} aria-hidden />
       </button>
       {(open || needsUser) && (
         <div className="glass absolute top-[52px] left-0 z-20 w-72 rounded-2xl p-4" role="status" aria-live="polite">
           <p className="flex items-center gap-2 truncate text-body font-medium text-ink">{busy && <Loader size={16} label={copy.device.connectingShort} className="text-warn" />}{d ? d.name : waitingName || copy.device.disconnected}</p>
-          <p className="text-label text-ink-muted">{d ? `${copy.device.ios(d.ios)}, ${d.connection === "usb" ? copy.device.usb : copy.device.wifi}. ${state}` : state}</p>
+          <p className="text-label text-ink-muted">{d ? `${copy.device.ios(d.ios)}, ${linkLabel}. ${state}` : state}</p>
           {live.phase === "connecting" && <p className="text-label text-ink-muted">{copy.device.connectingHint}</p>}
           {live.error && <p className="mt-2 text-label text-error" role="alert">{errorText(live.error.code, live.error.message)}</p>}
           {live.phase === "found" && <Button variant="outline" size="lg" className="mt-3 w-full rounded-full" onClick={onConnect}>{copy.device.connect}</Button>}
@@ -393,7 +406,7 @@ export function DevicePill({ live, online, onConnect, onUse, onDisconnect }: { l
                         className="flex w-full cursor-pointer items-center gap-2 rounded-md px-1 py-1.5 text-left hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent">
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-body text-ink">{k.name}</span>
-                          {k.model && <span className="block truncate text-small text-ink-muted">{modelName(k.model)}</span>}
+                          <DeviceSub k={k} />
                         </span>
                         {current && (d && !busy ? <span className="text-small text-ready">{copy.device.current}</span> : <Loader size={14} label={copy.device.connectingShort} className="text-warn" />)}
                       </button>
@@ -443,7 +456,7 @@ export function SettingsPanel({ settings, onChange, onWifi, canWifi, known, onFo
               <li key={k.udid} className="flex items-center gap-2 py-1.5">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-body text-ink">{k.name}</span>
-                  {k.model && <span className="block truncate text-small text-ink-muted">{modelName(k.model)}</span>}
+                  <DeviceSub k={k} />
                 </span>
                 <Button variant="ghost" size="lg" onClick={() => onForget(k.udid)} aria-label={copy.device.forgetLabel(k.name)}>{copy.device.forget}</Button>
               </li>

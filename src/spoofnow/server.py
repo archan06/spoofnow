@@ -75,6 +75,14 @@ class Schedule(BaseModel):
     label: str | None = None
 
 
+def tailscale_tunnel(netstat: str, ip: str) -> bool:
+    """True if netstat shows a connection this Mac opened to ip (not one the phone opened to a port we listen on)."""
+    rows = [line.split() for line in netstat.splitlines() if line.startswith("tcp")]
+    listening = {r[3].rsplit(".", 1)[-1] for r in rows if len(r) > 5 and r[5] == "LISTEN"}
+    return any(len(r) > 5 and r[5] == "ESTABLISHED" and r[4].rsplit(".", 1)[0] == ip
+               and r[3].rsplit(".", 1)[-1] not in listening for r in rows)
+
+
 class App:
     """All live state. Device calls go through one lock so the route player and buttons never interleave."""
 
@@ -94,6 +102,7 @@ class App:
         self.wifi_task: asyncio.Task | None = None
         self.awake_written: bool | None = None
         self.auto_next = 0.0
+        self.link: str | None = None  # usb | wifi | tailscale: how the current phone is reached
         self.wanted: tuple[str, float] | None = None  # (udid, until): a phone picked from the list, waited for
 
     def state(self):
@@ -103,8 +112,9 @@ class App:
             "error": self.error,
             "location": self.location,
             "route": self.route and {k: v for k, v in self.route.items() if k != "points"},
-            "known": [{k: d.get(k) for k in ("udid", "name", "model")} for d in self.store.secret("devices") or []],
+            "known": [{k: d.get(k) for k in ("udid", "name", "model", "wifi_allowed")} for d in self.store.secret("devices") or []],
             "held": self.held(),
+            "link": self.link if self.phone else None,
             "waiting": None if self.phone or not self.wanted or time.monotonic() > self.wanted[1] else self.wanted[0],
         }
 
@@ -182,7 +192,24 @@ class App:
                             self.fail(e)
                     await self.broadcast()
                 self.maybe_auto_ready()
+                link = await self.current_link()
+                if link != self.link:
+                    self.link = link
+                    await self.broadcast()
             await asyncio.sleep(3)
+
+    async def current_link(self) -> str | None:
+        """USB, home Wi-Fi or Tailscale: a Wi-Fi phone counts as Tailscale while the Mac holds a connection it
+        opened to the phone's Tailscale address (the tunnel)."""
+        if not self.phone:
+            return None
+        if self.phone.info.get("connection") != "wifi":
+            return "usb"
+        ts = self.store.settings()["phone_address"].strip()
+        if not ts:
+            return "wifi"
+        out = await asyncio.to_thread(subprocess.run, ["netstat", "-an", "-p", "tcp"], capture_output=True, text=True)
+        return "tailscale" if tailscale_tunnel(out.stdout, ts) else "wifi"
 
     def write_addresses(self):
         """Tell the root tunnel helper where to dial the phone when it isn't found on its own: its last Wi-Fi
@@ -328,11 +355,19 @@ class App:
         """Remember the phone's current Wi-Fi address for the helper (a few seconds, once per ready)."""
         async with self.lock:
             ip = self.phone and await self.phone.wifi_ip()
+            allowed = self.phone and await self.phone.wifi_allowed()
+        udid = self.phone and self.phone.info.get("udid")
+        if allowed is not None:
+            self.update_device(udid, wifi_allowed=allowed)
+            await self.broadcast()
         if ip and ip != self.store.secret("wifi_ip"):
             self.store.set_secret("wifi_ip", ip)
-            udid = self.phone and self.phone.info.get("udid")
-            self.store.set_secret("devices", [{**d, "wifi_ip": ip} if d["udid"] == udid else d for d in self.store.secret("devices") or []])
+            self.update_device(udid, wifi_ip=ip)
             self.write_addresses()
+
+    def update_device(self, udid, **fields):
+        """Change fields of one phone in the remembered device list."""
+        self.store.set_secret("devices", [{**d, **fields} if d["udid"] == udid else d for d in self.store.secret("devices") or []])
 
     async def device_call(self, fn, *args):
         async with self.lock:
@@ -647,6 +682,8 @@ def create_app(store: Store | None = None) -> FastAPI:
     @api.post("/api/device/wifi")
     async def wifi():
         await state.device_call(lambda p: p.enable_wifi())
+        state.update_device(state.phone and state.phone.info.get("udid"), wifi_allowed=True)
+        await state.broadcast()
         return {"ok": True}
 
     @api.post("/api/location")

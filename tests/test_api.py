@@ -77,3 +77,12 @@ def test_disconnect_holds_until_connect_or_pick(tmp_path, monkeypatch):
         c.post("/api/device/disconnect")
         s = c.post("/api/device/use", json={"udid": "A"}).json()
         assert not s["held"] and s["waiting"] == "A"
+
+
+def test_tailscale_tunnel_reads_netstat():
+    from spoofnow.server import tailscale_tunnel
+    out = """tcp4       0      0  *.8766                 *.*                    LISTEN
+tcp4       0      0  100.64.1.2.8766        100.103.161.76.50111   ESTABLISHED
+tcp4       0      0  192.168.1.251.64437    192.168.1.250.49152    ESTABLISHED"""
+    assert not tailscale_tunnel(out, "100.103.161.76")  # only the phone remote page, not a tunnel
+    assert tailscale_tunnel(out + "\ntcp4       0      0  100.64.1.2.64450       100.103.161.76.51524   ESTABLISHED", "100.103.161.76")
