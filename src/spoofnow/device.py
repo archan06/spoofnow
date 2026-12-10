@@ -37,12 +37,13 @@ from .store import DATA_DIR
 
 TUNNELD_URL = "http://%s:%d" % TUNNELD_DEFAULT_ADDRESS
 DVT_SERVICE = "com.apple.instruments.dtservicehub"
+CLOSE_TIMEOUT = 3
 MOUNT_TIMEOUT = 120  # seconds; the first mount downloads ~17 MB
 AWAKE_FILE = DATA_DIR / "keep_awake"  # "1" = the root helper keeps the Mac awake with the lid closed
 ADDRESSES_FILE = DATA_DIR / "phone_addresses.json"  # read by the root helper; written by the app (server.py)
 # Last argument of the helper's command line. Bump it whenever the helper changes: a running helper without the
 # current marker came from an older build (they never quit on their own), so the app replaces it.
-HELPER_VERSION = "helper-v3"  # v3: RemotePairing dialing (Tailscale)
+HELPER_VERSION = "helper-v4"  # v3: RemotePairing dialing (Tailscale); v4: dial addresses in parallel, every 5 s
 TUNNELD_LOG = Path.home() / "Library/Logs/SpoofNow/tunneld.log"
 
 
@@ -341,12 +342,17 @@ class Phone:
             raise explain(e) from e
 
     async def close(self) -> None:
+        # bounded: closing a session over a link that just died (phone left Wi-Fi) can hang until TCP gives up
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(self._close_all(), CLOSE_TIMEOUT)
+        self.rsd = self.lockdown = self._session = self._sim = None
+
+    async def _close_all(self) -> None:
         await self._close_sim()
         for c in (self.rsd, self.lockdown):
             if c is not None:
                 with contextlib.suppress(Exception):
                     await c.close()
-        self.rsd = self.lockdown = None
 
 
 class FakePhone(Phone):

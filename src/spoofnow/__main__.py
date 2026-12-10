@@ -8,6 +8,7 @@ import socket
 import sys
 import threading
 import time
+from pathlib import Path
 
 
 def _daemonize(log: str) -> None:
@@ -95,7 +96,14 @@ def run() -> None:
     elif cmd == "serve":
         _serve(8765).run()
     else:
+        import logging
+
         import webview
+
+        log_dir = Path.home() / "Library/Logs/SpoofNow"
+        log_dir.mkdir(parents=True, exist_ok=True)  # timings of finding and readying phones, for slow-connect reports
+        logging.basicConfig(filename=log_dir / "app.log", level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+        logging.getLogger("pymobiledevice3").setLevel(logging.WARNING)
 
         # All interfaces, so the phone remote can reach it; server.py refuses anything not from this Mac unless
         # the remote is switched on and the request has the key. Falls back to a free port if 8766 is taken.

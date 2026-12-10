@@ -29,3 +29,17 @@ def test_outdated_helpers_finds_only_old_builds(monkeypatch):
     ])
     monkeypatch.setattr(device.subprocess, "run", lambda *a, **k: sp.CompletedProcess(a, 0, stdout=ps))
     assert device.outdated_helpers() == [101, 104]
+
+
+def test_close_gives_up_on_a_dead_link(monkeypatch):
+    import asyncio, time
+    from spoofnow import device
+    monkeypatch.setattr(device, "CLOSE_TIMEOUT", 0.2)
+    p = device.Phone()
+
+    async def hang():
+        await asyncio.sleep(60)
+    p._close_all = hang
+    t = time.monotonic()
+    asyncio.run(p.close())
+    assert time.monotonic() - t < 1 and p.rsd is None

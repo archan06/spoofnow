@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -85,6 +86,9 @@ def tailscale_tunnel(netstat: str, ip: str) -> bool:
     listening = {r[3].rsplit(".", 1)[-1] for r in rows if len(r) > 5 and r[5] == "LISTEN"}
     return any(len(r) > 5 and r[5] == "ESTABLISHED" and r[4].rsplit(".", 1)[0] == ip
                and r[3].rsplit(".", 1)[-1] not in listening for r in rows)
+
+
+log = logging.getLogger("spoofnow.app")
 
 
 class App:
@@ -182,7 +186,9 @@ class App:
                 serials = {d.serial for d in devices} | await tunnel_udids()  # Wi-Fi phones show up only in tunneld
                 udid = self.phone and self.phone.info.get("udid")
                 if self.phone and udid not in serials and not self.route_task:
+                    t = time.monotonic()
                     await self.drop_phone()
+                    log.info(f"{udid} gone; let go in {time.monotonic() - t:.1f}s")
                 elif self.phone and udid in serials:
                     if (udid in usb) != (self.phone.info.get("connection") == "usb"):
                         await self.switch_link()
@@ -193,7 +199,9 @@ class App:
                     async with self.lock:
                         phone = Phone()
                         try:
+                            t = time.monotonic()
                             await phone.connect(want or (last if last in serials else None))
+                            log.info(f"found {phone.info.get('udid')} ({phone.info.get('connection')}) in {time.monotonic() - t:.1f}s")
                             self.phone, self.phase, self.error = phone, "found", None
                             self.remember_phone()
                         except Exception as e:  # e.g. locked or not trusted yet: show it, retry next tick
@@ -352,12 +360,15 @@ class App:
             await self.phone.connect()
         self.phase, self.error = "connecting", None
         await self.broadcast()
+        t = time.monotonic()
         try:
             await self.phone.prepare()
-        except BaseException:
+        except BaseException as e:
             self.phase = "found"
+            log.info(f"prepare failed after {time.monotonic() - t:.1f}s: {type(e).__name__}: {e}")
             raise
         self.phase = "ready"
+        log.info(f"ready in {time.monotonic() - t:.1f}s")
         self.wifi_task = asyncio.create_task(self.learn_wifi_ip())
 
     async def learn_wifi_ip(self):
