@@ -356,6 +356,10 @@ class App:
         async with self.lock:
             ip = self.phone and await self.phone.wifi_ip()
             allowed = self.phone and await self.phone.wifi_allowed()
+            if allowed is False:  # plugged in: switch Wi-Fi connections on so the cable can come out later
+                with contextlib.suppress(Exception):
+                    await self.phone.enable_wifi()
+                    allowed = True
         udid = self.phone and self.phone.info.get("udid")
         if allowed is not None:
             self.update_device(udid, wifi_allowed=allowed)
