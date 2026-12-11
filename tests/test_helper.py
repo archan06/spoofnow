@@ -49,3 +49,16 @@ def test_app_asks_for_lid_awake_only_while_spoofed(tmp_path, monkeypatch):
         assert awake.read_text() == "0"
         c.patch("/api/settings", json={"lid_awake": "open"})
         assert awake.read_text() == "1"
+
+
+def test_remote_port_waits_for_a_quitting_app_then_falls_back(monkeypatch):
+    import socket
+    import threading
+    from spoofnow import __main__ as m
+    held = socket.socket()
+    held.bind(("0.0.0.0", 0))
+    held.listen()
+    monkeypatch.setattr(m, "REMOTE_PORT", held.getsockname()[1])
+    assert m._remote_port(wait_s=0.6) != m.REMOTE_PORT          # still taken: any free port
+    threading.Timer(0.4, held.close).start()                     # the old app finishes quitting
+    assert m._remote_port(wait_s=5) == m.REMOTE_PORT

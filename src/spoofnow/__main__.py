@@ -70,6 +70,22 @@ def _supervise(pid: int, awake_file: str | None = None, pmset: tuple[str, ...] =
     threading.Thread(target=watch, daemon=True, name="supervise-app").start()
 
 
+def _remote_port(wait_s: float = 15) -> int:
+    """8766 if it frees up within wait_s (uvicorn sets SO_REUSEADDR, so TIME_WAIT doesn't count), else any free port."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        with socket.socket() as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                s.bind(("0.0.0.0", REMOTE_PORT))
+                return REMOTE_PORT
+            except OSError:
+                if time.monotonic() >= deadline:
+                    s.bind(("0.0.0.0", 0))
+                    return s.getsockname()[1]
+        time.sleep(0.5)
+
+
 def _serve(port: int, host: str = "127.0.0.1"):
     import uvicorn
 
@@ -106,14 +122,9 @@ def run() -> None:
         logging.getLogger("pymobiledevice3").setLevel(logging.WARNING)
 
         # All interfaces, so the phone remote can reach it; server.py refuses anything not from this Mac unless
-        # the remote is switched on and the request has the key. Falls back to a free port if 8766 is taken.
-        port = REMOTE_PORT
-        with socket.socket() as s:
-            try:
-                s.bind(("0.0.0.0", port))
-            except OSError:
-                s.bind(("0.0.0.0", 0))
-                port = s.getsockname()[1]
+        # the remote is switched on and the request has the key. Falls back to a free port if 8766 stays taken;
+        # waits first, because a SpoofNow that is still quitting (restoring the location) holds it for a few seconds.
+        port = _remote_port()
         server = _serve(port, "0.0.0.0")
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()
