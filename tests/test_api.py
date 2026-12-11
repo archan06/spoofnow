@@ -96,3 +96,33 @@ def test_rename_device_keeps_phone_name_and_model(tmp_path):
         assert k["name"] == "Alex's 15" and k["model"] == "iPhone15,4"
         assert store.secret("devices")[0]["name"] == "iPad"  # the phone's own name stays underneath
         assert c.patch("/api/devices/A", json={"name": ""}).json()["known"][0]["name"] == "iPad"
+
+
+def test_missing_phone_gets_an_error_with_a_fix(tmp_path, monkeypatch):
+    import asyncio
+    from spoofnow import server
+    monkeypatch.setattr(server, "ADDRESSES_FILE", tmp_path / "addresses.json")
+    store = Store(tmp_path / "t.db")
+    store.set_secret("last_udid", "A")
+    store.update_settings({"phone_address": "100.1.2.3"})
+    app = server.App(store)
+    clock = [1000.0]
+    monkeypatch.setattr(server.time, "monotonic", lambda: clock[0])
+    ts = [None]
+    monkeypatch.setattr(server, "tailscale_status", lambda: ts[0])
+
+    asyncio.run(app.check_missing())
+    assert app.error is None                                  # grace period: helper may still be dialing
+    clock[0] += server.MISSING_GRACE
+    asyncio.run(app.check_missing())
+    assert app.error["code"] == "tailscale_off"
+    ts[0] = {"BackendState": "Running"}
+    asyncio.run(app.check_missing())
+    assert app.error["code"] == "phone_unreachable"
+    app.error = {"code": "locked", "message": ""}            # a specific error isn't overwritten
+    asyncio.run(app.check_missing())
+    assert app.error["code"] == "locked"
+    app.error = {"code": "phone_unreachable", "message": ""}
+    store.set_secret("hold", True)                            # Disconnect: no longer looking, error goes
+    asyncio.run(app.check_missing())
+    assert app.error is None

@@ -202,6 +202,10 @@ export const copy = {
     tunnel_timeout: "Your iPhone didn't answer. Unlock it, keep it connected, then try again.",
     mount_timeout: "Your iPhone didn't finish setting up its developer tools. Unlock it, unplug and replug the cable, then try again.",
     usbmuxd_down: "Your Mac can't see USB devices right now. Reconnect the cable, or restart the Mac.",
+    tailscale_off:
+      "Can't reach your iPhone: Tailscale is off on this Mac. Turn it on from the menu bar, and check it's on on the iPhone too.",
+    phone_unreachable:
+      "Can't reach your iPhone. Make sure it's on, unlocked and on Wi-Fi (cellular alone won't work), with Tailscale on if it's away from home. Or plug it in with a cable.",
     connection_lost: "Lost the connection to your iPhone. Check the cable or Wi-Fi, then try again.",
     bad_coordinates: "Those coordinates are out of range. Latitude goes from -90 to 90, longitude from -180 to 180.",
     route_failed: "Couldn't reach the routing service. Check your internet connection.",

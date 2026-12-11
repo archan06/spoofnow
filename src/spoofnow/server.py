@@ -88,6 +88,22 @@ def tailscale_tunnel(netstat: str, ip: str) -> bool:
                and r[3].rsplit(".", 1)[-1] not in listening for r in rows)
 
 
+def tailscale_status() -> dict | None:
+    """`tailscale status --json`, or None when Tailscale isn't installed or isn't running on this Mac."""
+    exe = shutil.which("tailscale") or next((p for p in TAILSCALE_CLI if Path(p).exists()), None)
+    if not exe:
+        return None
+    try:
+        data = json.loads(subprocess.run([exe, "status", "--json"], capture_output=True, text=True, timeout=5).stdout)
+    except (subprocess.SubprocessError, OSError, ValueError):
+        return None
+    return data if data.get("BackendState") == "Running" else None
+
+
+# A remembered phone that hasn't answered for this long gets an error that says why and what to do.
+MISSING_GRACE = 30
+MISSING_CODES = {"tailscale_off", "phone_unreachable"}
+
 log = logging.getLogger("spoofnow.app")
 
 
@@ -112,6 +128,7 @@ class App:
         self.auto_next = 0.0
         self.link: str | None = None  # usb | wifi | tailscale: how the current phone is reached
         self.wanted: tuple[str, float] | None = None  # (udid, until): a phone picked from the list, waited for
+        self.missing_since: float | None = None  # when we started looking for a remembered phone that isn't here
 
     def state(self):
         return {
@@ -208,12 +225,45 @@ class App:
                             await phone.close()
                             self.fail(e)
                     await self.broadcast()
+                await self.check_missing()
                 self.maybe_auto_ready()
                 link = await self.current_link()
                 if link != self.link:
                     self.link = link
                     await self.broadcast()
             await asyncio.sleep(3)
+
+    async def check_missing(self):
+        """Looking for a phone (remembered address or picked from the list) and nothing has answered for a while:
+        say why instead of showing nothing."""
+        looking = not self.phone and not self.held() and (self.remote_known() or bool(self.wanted))
+        if not looking:
+            self.missing_since = None
+            if self.error and self.error["code"] in MISSING_CODES:
+                self.error = None
+                await self.broadcast()
+            return
+        now = time.monotonic()
+        self.missing_since = self.missing_since or now
+        if now - self.missing_since < MISSING_GRACE or (self.error and self.error["code"] not in MISSING_CODES):
+            return  # still in the grace period, or a more specific error (locked, password...) is showing
+        code = await self.why_missing()
+        if not self.error or self.error["code"] != code:
+            self.error = {"code": code, "message": ""}
+            await self.broadcast()
+
+    async def why_missing(self) -> str:
+        if self.store.settings()["phone_address"].strip() and not await asyncio.to_thread(tailscale_status):
+            return "tailscale_off"
+        return "phone_unreachable"
+
+    async def start_helper(self):
+        """ensure_helper at launch: a cancelled password or failed start shows in the UI instead of vanishing."""
+        try:
+            await self.ensure_helper()
+        except Exception as e:
+            self.fail(e)
+            await self.broadcast()
 
     async def current_link(self) -> str | None:
         """USB, home Wi-Fi or Tailscale: a Wi-Fi phone counts as Tailscale while the Mac holds a connection it
@@ -601,7 +651,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         state.sync_awake()
         tasks = [asyncio.create_task(state.watch_devices()), asyncio.create_task(state.run_schedules())]
         if store_.settings()["lid_awake"] == "open" or state.remote_known():
-            tasks.append(asyncio.create_task(state.ensure_helper()))
+            tasks.append(asyncio.create_task(state.start_helper()))
         yield
         for t in tasks:
             t.cancel()
@@ -680,15 +730,8 @@ def create_app(store: Store | None = None) -> FastAPI:
     @api.get("/api/tailscale")
     async def tailscale_devices():
         """Devices on this Mac's tailnet (from the Tailscale CLI), so the phone's 100.x address can be picked, not typed."""
-        exe = shutil.which("tailscale") or next((p for p in TAILSCALE_CLI if Path(p).exists()), None)
-        if not exe:
-            return {"running": False, "devices": []}
-        try:
-            out = await asyncio.to_thread(subprocess.run, [exe, "status", "--json"], capture_output=True, text=True, timeout=5)
-            data = json.loads(out.stdout)
-        except (subprocess.SubprocessError, OSError, ValueError):
-            return {"running": False, "devices": []}
-        if data.get("BackendState") != "Running":
+        data = await asyncio.to_thread(tailscale_status)
+        if not data:
             return {"running": False, "devices": []}
         devices = []
         for d in (data.get("Peer") or {}).values():
