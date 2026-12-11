@@ -146,3 +146,18 @@ def test_missing_phone_gets_an_error_with_a_fix(tmp_path, monkeypatch):
     store.set_secret("hold", True)                            # Disconnect: no longer looking, error goes
     asyncio.run(app.check_missing())
     assert app.error is None
+
+
+def test_top_level_frontend_files_served_through_a_symlinked_folder(tmp_path, monkeypatch):
+    from spoofnow import server
+    real = tmp_path / "Resources" / "dist"
+    real.mkdir(parents=True)
+    (real / "assets").mkdir()
+    (real / "index.html").write_text("<!doctype html>")
+    (real / "apple-touch-icon.png").write_bytes(b"\x89PNG")
+    (tmp_path / "Frameworks").mkdir()
+    (tmp_path / "Frameworks" / "dist").symlink_to(real)               # how PyInstaller lays out the .app
+    monkeypatch.setattr(server, "FRONTEND", tmp_path / "Frameworks" / "dist")
+    with TestClient(server.create_app(Store(tmp_path / "t.db")), client=LOCAL) as c:
+        assert c.get("/apple-touch-icon.png").content == b"\x89PNG"
+        assert c.get("/../t.db").text == "<!doctype html>"            # nothing outside the frontend folder

@@ -908,6 +908,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         @api.get("/{path:path}")
         async def spa(path: str):
             f = FRONTEND / path
-            return FileResponse(f if path and f.is_file() and FRONTEND in f.resolve().parents else FRONTEND / "index.html")
+            # resolve both: in the .app, Frameworks/frontend is a symlink to Resources/frontend
+            return FileResponse(f if path and f.is_file() and FRONTEND.resolve() in f.resolve().parents else FRONTEND / "index.html")
 
     return api
