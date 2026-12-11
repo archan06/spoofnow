@@ -9,7 +9,7 @@ from spoofnow.store import Store
 
 def test_route_plays_pauses_and_stops(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "PhoneClass", FakePhone)
-    with TestClient(server.create_app(Store(tmp_path / "t.db")), client=("127.0.0.1", 50000)) as c:
+    with TestClient(server.create_app(Store(tmp_path / "t.db")), base_url="http://127.0.0.1:8766", client=("127.0.0.1", 50000)) as c:
         # ~111 m north at 360 km/h (100 m/s): a few seconds with speeding up and braking
         body = {"coordinates": [[0.0, 0.0], [0.0, 0.001]], "speed_kmh": 360, "loop": False, "jitter_m": 0}
         assert c.post("/api/route/start", json=body).status_code == 200
@@ -29,7 +29,7 @@ def test_route_plays_pauses_and_stops(tmp_path, monkeypatch):
 
 def test_phone_gets_ready_on_its_own(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "PhoneClass", FakePhone)
-    with TestClient(server.create_app(Store(tmp_path / "t.db")), client=("127.0.0.1", 50000)) as c:
+    with TestClient(server.create_app(Store(tmp_path / "t.db")), base_url="http://127.0.0.1:8766", client=("127.0.0.1", 50000)) as c:
         time.sleep(1)  # FakePhone.prepare takes 0.5 s
         assert c.get("/api/state").json()["phase"] == "ready"
 
@@ -38,7 +38,7 @@ def test_auto_ready_can_be_turned_off(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "PhoneClass", FakePhone)
     store = Store(tmp_path / "t.db")
     store.update_settings({"auto_ready": False})
-    with TestClient(server.create_app(store), client=("127.0.0.1", 50000)) as c:
+    with TestClient(server.create_app(store), base_url="http://127.0.0.1:8766", client=("127.0.0.1", 50000)) as c:
         time.sleep(1)
         assert c.get("/api/state").json()["phase"] == "found"
 

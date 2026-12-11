@@ -41,7 +41,7 @@ def test_app_asks_for_lid_awake_only_while_spoofed(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "AWAKE_FILE", awake)
     store = Store(tmp_path / "t.db")
     store.update_settings({"lid_awake": "spoofed"})
-    with TestClient(server.create_app(store), client=("127.0.0.1", 50000)) as c:
+    with TestClient(server.create_app(store), base_url="http://127.0.0.1:8766", client=("127.0.0.1", 50000)) as c:
         assert awake.read_text() == "0"
         c.post("/api/location", json={"lat": 1, "lon": 2})
         assert awake.read_text() == "1"

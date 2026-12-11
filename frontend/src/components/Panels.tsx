@@ -301,7 +301,7 @@ export function SavedPanel({ places, onGo, onRename, onDelete }: { places: Place
         <li key={pl.id} className="flex items-center gap-1 py-1.5">
           {editing === pl.id ? (
             <form className="flex flex-1 gap-1.5" onSubmit={(e) => { e.preventDefault(); if (draft.trim()) onRename(pl, draft.trim()); setEditing(null) }}>
-              <input autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} aria-label={copy.saved.renameLabel(pl.name)}
+              <input autoFocus value={draft} maxLength={120} onChange={(e) => setDraft(e.target.value)} aria-label={copy.saved.renameLabel(pl.name)}
                 onKeyDown={(e) => e.key === "Escape" && setEditing(null)}
                 className="h-9 min-w-0 flex-1 rounded-md border border-contour bg-deep/60 px-2 text-body text-ink" />
               <Button type="submit" variant="outline" size="lg">{copy.saved.save}</Button>
@@ -425,8 +425,8 @@ function RenameField({ k, onDone }: { k: LiveState["known"][number]; onDone: () 
 export function DevicePill({ live, online, onConnect, onUse, onDisconnect }: { live: LiveState; online: boolean; onConnect: () => void; onUse: (udid: string) => void; onDisconnect: () => void }) {
   const [open, setOpen] = useState(false)
   const rename = useRename()
-  const d = live.device
-  const waitingName = live.waiting && live.known.find((k) => k.udid === live.waiting)?.name
+  const d = online ? live.device : null // offline: the last state is stale, don't show its phone or actions
+  const waitingName = online && live.waiting && live.known.find((k) => k.udid === live.waiting)?.name
   const busy = online && (live.phase === "connecting" || !!waitingName)
   const linkLabel = live.link === "tailscale" ? copy.device.tailscale : live.link === "wifi" || d?.connection === "wifi" ? copy.device.wifi : copy.device.usb
   const state = !online ? copy.errors.offline
@@ -438,27 +438,41 @@ export function DevicePill({ live, online, onConnect, onUse, onDisconnect }: { l
     : copy.device.disconnectedHint
   const dot = !online || live.error ? "bg-error" : live.phase === "ready" ? "bg-ready" : live.phase === "disconnected" ? "bg-ink-muted" : "bg-warn"
   const needsUser = !online || !!live.error || live.phase === "found" || busy
+  // it opens by itself when something needs the user; closing it (outside tap, Escape) holds until that changes
+  const situation = `${online}|${live.error?.code}|${live.phase}|${busy}`
+  const [dismissed, setDismissed] = useState<string | null>(null)
+  const shown = open || (needsUser && dismissed !== situation)
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!shown) return
+    const close = () => { setOpen(false); setDismissed(situation) }
+    const onDown = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) close() }
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close() }
+    document.addEventListener("pointerdown", onDown)
+    document.addEventListener("keydown", onKey)
+    return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey) }
+  }, [shown, situation])
   return (
-    <div className="relative">
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open || needsUser}
+    <div className="relative" ref={box}>
+      <button type="button" onClick={() => { if (shown) { setOpen(false); setDismissed(situation) } else setOpen(true) }} aria-expanded={shown}
         className="flex h-11 cursor-pointer items-center gap-2 rounded-l-full pr-3 pl-4 text-label font-medium text-ink hover:bg-ink/5">
         {busy ? <Loader size={14} label={copy.device.connectingShort} className="text-warn" />
           : <span className={cn("size-2 shrink-0 rounded-full", dot, live.phase === "ready" && "shadow-[0_0_0_3px_color-mix(in_oklab,var(--ready)_25%,transparent)]")} aria-hidden />}
         <span className="max-w-[120px] truncate max-[760px]:sr-only">{d ? d.name : waitingName || copy.device.none}</span>
         {busy && <span className="text-ink-muted max-[760px]:sr-only">{copy.device.connectingShort}…</span>}
         {d && !busy && <span className="rounded-full bg-ink/10 px-2 py-0.5 text-small text-ink-muted">{linkLabel}</span>}
-        <ChevronDown className={cn("size-3.5 text-ink-muted transition-transform", (open || needsUser) && "rotate-180")} aria-hidden />
+        <ChevronDown className={cn("size-3.5 text-ink-muted transition-transform", shown && "rotate-180")} aria-hidden />
       </button>
-      {(open || needsUser) && (
-        <div className="glass absolute top-[52px] left-0 z-20 w-72 rounded-2xl p-4" role="status" aria-live="polite">
+      {shown && (
+        <div className="glass absolute top-[52px] left-0 z-20 w-72 rounded-2xl p-4 max-[760px]:top-[100px] max-[760px]:w-[calc(100vw-24px)]" role="status" aria-live="polite">
           <p className="flex items-center gap-2 truncate text-body font-medium text-ink">{busy && <Loader size={16} label={copy.device.connectingShort} className="text-warn" />}{d ? d.name : waitingName || copy.device.disconnected}</p>
           <p className="text-label text-ink-muted">{d ? `${copy.device.ios(d.ios)}, ${linkLabel}. ${state}` : state}</p>
           {live.phase === "connecting" && <p className="text-label text-ink-muted">{copy.device.connectingHint}</p>}
-          {live.error && <p className="mt-2 text-label text-error" role="alert">{errorText(live.error.code, live.error.message)}</p>}
-          {live.phase === "found" && <Button variant="outline" size="lg" className="mt-3 w-full rounded-full" onClick={onConnect}>{copy.device.connect}</Button>}
-          {live.held && <Button variant="outline" size="lg" className="mt-3 w-full rounded-full" onClick={onConnect}>{copy.device.reconnect}</Button>}
+          {online && live.error && <p className="mt-2 text-label text-error" role="alert">{errorText(live.error.code, live.error.message)}</p>}
+          {online && live.phase === "found" && <Button variant="outline" size="lg" className="mt-3 w-full rounded-full" onClick={onConnect}>{copy.device.connect}</Button>}
+          {online && live.held && <Button variant="outline" size="lg" className="mt-3 w-full rounded-full" onClick={onConnect}>{copy.device.reconnect}</Button>}
           {(d || busy) && <Button variant="ghost" size="lg" className="mt-2 w-full rounded-full text-ink-muted" onClick={() => { onDisconnect(); setOpen(false) }}>{copy.device.disconnect}</Button>}
-          {live.known.length > 0 && (
+          {online && live.known.length > 0 && (
             <section className="mt-3 border-t border-contour pt-3">
               <h3 className="mb-1 text-small font-medium text-ink-muted">{copy.device.known}</h3>
               <ul>
@@ -554,10 +568,13 @@ function RemoteSection({ settings, onChange }: { settings: Settings; onChange: (
   const [addrMsg, setAddrMsg] = useState("")
   useEffect(() => { api.remoteLinks().then(setLinks).catch(() => setLinks(null)) }, [settings.remote_enabled])
   const link = links?.links.find((l) => l.url === chosen) ?? links?.links.find((l) => !l.tailscale) ?? links?.links[0]
+  const qrUrl = settings.remote_enabled ? link?.url : undefined
   useEffect(() => {
-    if (!link || !settings.remote_enabled) return setQr("")
-    QRCode.toString(link.url, { type: "svg", margin: 1, color: { dark: "#05080A", light: "#C6F6D9" } }).then(setQr)
-  }, [link?.url, settings.remote_enabled])
+    if (!qrUrl) return
+    let stale = false // a slower render for an older link must not overwrite the current code
+    QRCode.toString(qrUrl, { type: "svg", margin: 1, color: { dark: "#05080A", light: "#C6F6D9" } }).then((s) => { if (!stale) setQr(s) })
+    return () => { stale = true }
+  }, [qrUrl])
   if (!links) return null
   const saveAddr = () => {
     const v = addr.trim()
@@ -575,7 +592,7 @@ function RemoteSection({ settings, onChange }: { settings: Settings; onChange: (
             <SegmentedControl label={copy.settings.remote} value={link!.url} onValueChange={setChosen}
               options={links.links.map((l) => ({ value: l.url, label: l.tailscale ? copy.settings.remoteTailscale : copy.settings.remoteHomeWifi }))} />
           )}
-          {qr && <div className="w-44 self-center" role="img" aria-label={link!.url} dangerouslySetInnerHTML={{ __html: qr }} />}
+          {qrUrl && qr && <div className="w-44 self-center" role="img" aria-label={qrUrl} dangerouslySetInnerHTML={{ __html: qr }} />}
           <p className="break-all text-small text-ink tabular select-all">{link!.url}</p>
           <p className="text-small text-ink-muted">{copy.settings.remoteHint}</p>
         </>

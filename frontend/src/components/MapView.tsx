@@ -58,7 +58,7 @@ function style3D(map: maplibregl.Map, theme: "dark" | "light") {
 }
 
 export interface Arrival { from: LngLat | null; to: LngLat; key: number }
-export interface MapHandle { zoomIn: () => void; zoomOut: () => void; fit: (coords: LngLat[]) => void }
+export interface MapHandle { zoomIn: () => void; zoomOut: () => void; fit: (coords: LngLat[]) => void; center: () => LngLat | null }
 
 interface Props {
   theme: "dark" | "light"
@@ -108,6 +108,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView({ theme, se
 
   useImperativeHandle(ref, () => ({
     zoomIn: () => mapRef.current?.zoomIn(),
+    center: () => { const c = mapRef.current?.getCenter(); return c ? [c.lng, c.lat] : null },
     zoomOut: () => mapRef.current?.zoomOut(),
     fit: (coords) => {
       const map = mapRef.current, gl = glRef.current

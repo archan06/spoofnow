@@ -115,9 +115,15 @@ def outdated_helpers() -> list[int]:
     """PIDs of running root helpers from an older build. A new app would otherwise reuse them and their missing
     features (Wi-Fi address dialing, quitting with the app, lid-closed wake) would silently not run."""
     ps = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
-    return [int(line.split(None, 1)[0]) for line in ps.splitlines()
-            if " tunneld " in line and "spoofnow" in line.lower() and "osascript" not in line
-            and not line.rstrip().endswith(HELPER_VERSION)]
+    return [int(pid) for pid, cmd in (line.strip().split(None, 1) for line in ps.splitlines() if line.strip().count(" "))
+            if is_app_helper(cmd) and not cmd.rstrip().endswith(HELPER_VERSION)]
+
+
+def is_app_helper(cmd: str) -> bool:
+    """A helper this app starts with the password prompt: '<.../MacOS/SpoofNow> tunneld LOG ...' or
+    '<python> -m spoofnow tunneld LOG ...'. Not the boot service (tunneld-service), which only install.sh replaces,
+    and not some other process that merely mentions these words (it gets kill -9 as root)."""
+    return bool(re.match(r"^\S*/MacOS/SpoofNow tunneld |^\S*python[\d.]* -m spoofnow tunneld ", cmd))
 
 
 def start_tunneld(replace: list[int] = ()) -> None:

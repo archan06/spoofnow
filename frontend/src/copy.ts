@@ -79,6 +79,7 @@ export const copy = {
     stop: "Stop route",
     stopped: "Route stopped. Your iPhone stays at the last point.",
     finished: "Route finished.",
+    lost: "The route stopped because SpoofNow restarted. Start it again to carry on.",
     clear: "Clear",
   },
 
@@ -216,6 +217,13 @@ export const copy = {
     phone_unreachable:
       "Can't reach your iPhone. Make sure it's on, unlocked and on Wi-Fi (cellular alone won't work), with Tailscale on if it's away from home. Or plug it in with a cable.",
     connection_lost: "Lost the connection to your iPhone. Check the cable or Wi-Fi, then try again.",
+    held: "SpoofNow is disconnected. Click Connect in the device menu first.",
+    schedule_failed: "A scheduled change couldn't run. Check your iPhone, then set it again.",
+    invalid: "That value isn't valid. Check it and try again.",
+    route_too_long: "That trip would take more than a week at this speed. Pick a faster speed or a shorter route.",
+    bad_mode: "That travel mode isn't available. Pick walk, cycle or drive.",
+    bad_schedule: "Pick a time in the coming year, and check the place or route is still valid.",
+    not_found: "That item no longer exists. It may have been deleted on another device.",
     bad_coordinates: "Those coordinates are out of range. Latitude goes from -90 to 90, longitude from -180 to 180.",
     route_failed: "Couldn't reach the routing service. Check your internet connection.",
     no_route: "No route between these stops. Try a different travel mode or move a stop.",

@@ -10,7 +10,7 @@ PHONE = ("192.168.1.20", 50000)
 
 
 def test_saved_data_round_trip(tmp_path):
-    with TestClient(create_app(Store(tmp_path / "t.db")), client=LOCAL) as c:
+    with TestClient(create_app(Store(tmp_path / "t.db")), base_url="http://127.0.0.1:8766", client=LOCAL) as c:
         pid = c.post("/api/places", json={"lat": 1, "lon": 2, "name": "Home"}).json()["id"]
         c.patch(f"/api/places/{pid}", json={"name": "Cabin"})
         assert c.get("/api/places").json()[0]["name"] == "Cabin"
@@ -26,7 +26,7 @@ def test_saved_data_round_trip(tmp_path):
 def test_phone_remote_needs_switch_and_key(tmp_path):
     store = Store(tmp_path / "t.db")
     app = create_app(store)
-    with TestClient(app, client=LOCAL) as mac, TestClient(app, client=PHONE) as phone:
+    with TestClient(app, base_url="http://127.0.0.1:8766", client=LOCAL) as mac, TestClient(app, base_url="http://127.0.0.1:8766", client=PHONE) as phone:
         mac.get("/api/remote")  # makes the key
         key = store.secret("remote_key")
         assert phone.get("/api/state").status_code == 403                    # remote off
@@ -36,7 +36,7 @@ def test_phone_remote_needs_switch_and_key(tmp_path):
         assert phone.get(f"/api/state?key={key}").status_code == 200        # key sets a cookie
         assert phone.get("/api/state").status_code == 200                    # cookie remembered
         assert phone.get("/api/remote").status_code == 403                   # links stay Mac-only
-    with TestClient(app, client=PHONE) as stranger:
+    with TestClient(app, base_url="http://127.0.0.1:8766", client=PHONE) as stranger:
         assert stranger.get("/apple-touch-icon.png").status_code != 403    # home-screen icon needs no key
         assert stranger.get("/api/state").status_code == 403
 
@@ -49,7 +49,7 @@ def test_use_device_picks_a_remembered_phone(tmp_path, monkeypatch):
     store.update_settings({"lid_awake": "off"})
     app = create_app(store)
     app.state.app.ensure_helper = lambda: __import__("asyncio").sleep(0)  # no root helper (password prompt) in tests
-    with TestClient(app, client=LOCAL) as c:
+    with TestClient(app, base_url="http://127.0.0.1:8766", client=LOCAL) as c:
         assert [k["name"] for k in c.get("/api/state").json()["known"]] == ["Alex's iPhone", "Work iPhone"]
         assert c.post("/api/device/use", json={"udid": "nope"}).status_code == 409
         assert c.post("/api/device/use", json={"udid": "A"}).status_code == 200
@@ -71,7 +71,7 @@ def test_disconnect_holds_until_connect_or_pick(tmp_path, monkeypatch):
     store.update_settings({"lid_awake": "off"})
     app = create_app(store)
     app.state.app.ensure_helper = lambda: __import__("asyncio").sleep(0)  # no root helper (password prompt) in tests
-    with TestClient(app, client=LOCAL) as c:
+    with TestClient(app, base_url="http://127.0.0.1:8766", client=LOCAL) as c:
         s = c.post("/api/device/disconnect").json()
         assert s["held"] and s["device"] is None and json.loads(addresses.read_text()) == []
         assert not app.state.app.remote_known()
@@ -98,7 +98,7 @@ def test_default_phone_is_dialed_first_and_cleared_on_forget(tmp_path):
     store.set_secret("last_udid", "A")
     app = create_app(store)
     app.state.app.ensure_helper = lambda: __import__("asyncio").sleep(0)
-    with TestClient(app, client=LOCAL) as c:
+    with TestClient(app, base_url="http://127.0.0.1:8766", client=LOCAL) as c:
         assert c.patch("/api/settings", json={"default_udid": "nope"}).status_code == 422
         assert c.patch("/api/settings", json={"default_udid": "B"}).json()["default_udid"] == "B"
         app.state.app.phone = None  # the fake phone is connected; aiming only happens with no phone
@@ -111,7 +111,7 @@ def test_default_phone_is_dialed_first_and_cleared_on_forget(tmp_path):
 def test_rename_device_keeps_phone_name_and_model(tmp_path):
     store = Store(tmp_path / "t.db")
     store.set_secret("devices", [{"udid": "A", "name": "iPad", "model": "iPhone15,4"}])
-    with TestClient(create_app(store), client=LOCAL) as c:
+    with TestClient(create_app(store), base_url="http://127.0.0.1:8766", client=LOCAL) as c:
         k = c.patch("/api/devices/A", json={"name": " Alex's 15 "}).json()["known"][0]
         assert k["name"] == "Alex's 15" and k["model"] == "iPhone15,4"
         assert store.secret("devices")[0]["name"] == "iPad"  # the phone's own name stays underneath
@@ -158,6 +158,6 @@ def test_top_level_frontend_files_served_through_a_symlinked_folder(tmp_path, mo
     (tmp_path / "Frameworks").mkdir()
     (tmp_path / "Frameworks" / "dist").symlink_to(real)               # how PyInstaller lays out the .app
     monkeypatch.setattr(server, "FRONTEND", tmp_path / "Frameworks" / "dist")
-    with TestClient(server.create_app(Store(tmp_path / "t.db")), client=LOCAL) as c:
+    with TestClient(server.create_app(Store(tmp_path / "t.db")), base_url="http://127.0.0.1:8766", client=LOCAL) as c:
         assert c.get("/apple-touch-icon.png").content == b"\x89PNG"
         assert c.get("/../t.db").text == "<!doctype html>"            # nothing outside the frontend folder

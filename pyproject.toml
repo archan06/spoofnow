@@ -6,8 +6,10 @@ readme = "README.md"
 requires-python = ">=3.13"  # iOS 18.2+ Wi-Fi/VPN tunnels are TCP-only, and pymobiledevice3 needs 3.13 for those
 dependencies = [
     "fastapi>=0.165.2",
+    "packaging>=26.4",
     "pymobiledevice3>=11.69.1",
     "pywebview>=6.2.1",
+    "requests>=2.34.2",
     "uvicorn[standard]>=0.55.0",
 ]
 

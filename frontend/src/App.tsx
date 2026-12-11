@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
-import { api, ApiError, fmtCoord, useLiveState, type HistoryItem, type LngLat, type Place, type Plan, type Schedule, type Settings, type Spot } from "@/api"
+import { api, ApiError, fmtCoord, searchNear, useLiveState, type HistoryItem, type LngLat, type Place, type Plan, type Schedule, type Settings, type Spot } from "@/api"
 import { copy, errorText } from "@/copy"
 import { MapView, type Arrival, type MapHandle } from "@/components/MapView"
 import { SearchBar, type SearchBarHandle } from "@/components/SearchBar"
@@ -83,18 +83,35 @@ export default function App() {
     }
   }, [live.location])
 
-  // tell the user when a route ends on its own
+  // tell the user when a route ends on its own ("At the end: Reset" itself runs in the backend, so it also
+  // applies to scheduled routes and with the app's window closed)
+  const seenEnd = useRef<number | null>(null)
   const hadRoute = useRef(false)
-  const stoppedByUser = useRef(false)
   useEffect(() => {
-    if (hadRoute.current && !live.route && !stoppedByUser.current) {
-      // shortcut: "At the end: Reset" runs here, so it only applies while the app is open (not to scheduled routes after a quit)
-      if (endAction === "reset") api.restore().then(() => toast.success(copy.route.finished, { description: copy.location.restored })).catch(showError)
-      else toast.success(copy.route.finished)
+    const end = live.route_end
+    if (end && end.at !== seenEnd.current) {
+      if (seenEnd.current !== null || hadRoute.current) {
+        if (end.reason === "finished") toast.success(copy.route.finished, end.reset ? { description: copy.location.restored } : undefined)
+      }
+      seenEnd.current = end.at
+    } else if (hadRoute.current && !live.route && !end && online) {
+      toast(copy.route.lost) // the background service restarted mid-route
     }
     hadRoute.current = !!live.route
-    if (!live.route) stoppedByUser.current = false
-  }, [live.route, endAction])
+  }, [live.route, live.route_end, online])
+
+  // the playing route's line, fetched once per route (the live state only carries its id)
+  const [fetchedLine, setFetchedLine] = useState<{ id: string; coordinates: LngLat[] } | null>(null)
+  const lineId = live.route?.line_id
+  const playingLine = fetchedLine && fetchedLine.id === lineId ? fetchedLine.coordinates : null
+  useEffect(() => {
+    if (!lineId) return
+    let stale = false
+    api.routeLine().then((l) => { if (!stale && l) setFetchedLine(l) }).catch(() => {})
+    return () => { stale = true }
+  }, [lineId])
+
+  useEffect(() => searchNear(() => map.current?.center() ?? null), [])
 
   // plan the route whenever the stops, mode or loop change
   useEffect(() => {
@@ -130,7 +147,6 @@ export default function App() {
   const restore = async () => {
     setBusy(true)
     try {
-      stoppedByUser.current = true
       await api.restore()
       toast.success(copy.location.restored, { description: copy.location.restoredHint })
     } catch (e) { showError(e) } finally { setBusy(false) }
@@ -138,8 +154,8 @@ export default function App() {
 
   const routeBody = useCallback((p: Plan) => ({
     coordinates: p.coordinates, speed_kmh: realistic ? p.speed_kmh : speed, loop, jitter_m: jitter ? JITTER_M : 0, mode,
-    road_kmh: realistic ? p.road_kmh : null, lights: p.lights,
-  }), [speed, loop, jitter, mode, realistic])
+    road_kmh: realistic ? p.road_kmh : null, lights: p.lights, end_action: endAction,
+  }), [speed, loop, jitter, mode, realistic, endAction])
 
   const startRoute = useCallback(async () => {
     if (!plan) return
@@ -150,7 +166,6 @@ export default function App() {
   }, [plan, routeBody])
 
   const stopRoute = async () => {
-    stoppedByUser.current = true
     try { await api.stopRoute(); toast.success(copy.route.stopped) } catch (e) { showError(e) }
   }
 
@@ -211,7 +226,7 @@ export default function App() {
         selected={tab === "location" ? selected : null}
         simulated={live.location}
         arrival={arrival}
-        routeLine={live.route?.coordinates ?? (isRoute ? plan?.coordinates ?? null : null)}
+        routeLine={live.route ? playingLine : isRoute ? plan?.coordinates ?? null : null}
         routePlaying={!!live.route}
         stops={isRoute || live.route ? stops : []}
         focus={focus}
@@ -240,7 +255,7 @@ export default function App() {
           ) : isRoute ? (
             <>
               {stops.length > 0 && !live.route && <button type="button" className={pill} onClick={() => setStops([])}>{copy.route.clear}</button>}
-              <button type="button" className={pillOn} disabled={!plan && !live.route} onClick={() => map.current?.fit(live.route?.coordinates ?? plan?.coordinates ?? [])}>{copy.route.preview}</button>
+              <button type="button" className={pillOn} disabled={!plan && !live.route} onClick={() => map.current?.fit((live.route ? playingLine : plan?.coordinates) ?? [])}>{copy.route.preview}</button>
             </>
           ) : tab === "location" ? (
             <>

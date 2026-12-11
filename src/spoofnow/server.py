@@ -3,6 +3,8 @@
 import asyncio
 import contextlib
 import hmac
+import ipaddress
+import math
 import json
 import logging
 import os
@@ -17,9 +19,12 @@ from pathlib import Path
 import requests
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi import Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, ValidationError
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 from pymobiledevice3 import usbmux
 
 from . import geo
@@ -40,25 +45,69 @@ PhoneClass = FakePhone if os.environ.get("SPOOFNOW_FAKE_DEVICE") else Phone
 FRONTEND = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2])) / "frontend" / "dist"
 
 
+STRICT = ConfigDict(allow_inf_nan=False)  # NaN/Infinity would pass the range checks and break the maths later
+MAX_ROUTE_POINTS = 20_000  # coordinates in a route line (a cross-country drive from OSRM is a few thousand)
+MAX_TRIP_S = 7 * 86400  # longest simulated trip: one point per second, so this bounds memory too
+
+
+def _lonlat(p: list[float]) -> list[float]:
+    if not (-180 <= p[0] <= 180 and -90 <= p[1] <= 90):
+        raise ValueError("coordinates out of range ([lon, lat])")
+    return p
+
+
+LonLat = Annotated[list[Annotated[float, Field(allow_inf_nan=False)]], Field(min_length=2, max_length=2), AfterValidator(_lonlat)]
+
+
 class Spot(BaseModel):
+    model_config = STRICT
     lat: float = Field(ge=-90, le=90)
     lon: float = Field(ge=-180, le=180)
-    name: str | None = None
+    name: str | None = Field(default=None, max_length=300)
 
 
 class RoutePlan(BaseModel):
-    stops: list[list[float]] = Field(min_length=2)  # [lon, lat]
+    stops: list[LonLat] = Field(min_length=2, max_length=25)
     mode: str = "walk"
 
 
 class RouteStart(BaseModel):
-    coordinates: list[list[float]] = Field(min_length=2)
-    speed_kmh: float = Field(gt=0, le=1000)
+    model_config = STRICT
+    coordinates: list[LonLat] = Field(min_length=2, max_length=MAX_ROUTE_POINTS)
+    speed_kmh: float = Field(ge=1, le=1000)
     loop: bool = False
     jitter_m: float = Field(default=0, ge=0, le=50)
     mode: str = Field(default="walk", pattern="^(walk|cycle|drive)$")
-    road_kmh: list[float] | None = None  # one per segment (speed limits, from the plan): "realistic speed"; None = steady speed_kmh
+    road_kmh: list[Annotated[float, Field(gt=0, le=1000)]] | None = None  # one per segment (speed limits): "realistic speed"; None = steady speed_kmh
     lights: list[int] | None = None  # traffic lights, as indices into coordinates
+    end_action: Literal["stay", "reset"] = "stay"  # at the end of a non-looping route: stay there, or real location back
+
+    @model_validator(mode="after")
+    def _fits(self):
+        n = len(self.coordinates)
+        if self.road_kmh is not None and len(self.road_kmh) != n - 1:
+            raise ValueError("road_kmh needs one speed per segment")
+        if self.lights and not all(0 <= i < n for i in self.lights):
+            raise ValueError("lights must be indices into coordinates")
+        slowest = min(self.road_kmh) if self.road_kmh else self.speed_kmh
+        length = sum(geo.dist(a, b) for a, b in zip(self.coordinates, self.coordinates[1:]))
+        if length / (slowest / 3.6) > MAX_TRIP_S:
+            raise ValueError("route_too_long: this trip would take more than a week at that speed")
+        return self
+
+
+class SettingsPatch(BaseModel):
+    """Every setting with its type, so a bad value is refused here instead of breaking the next launch."""
+    model_config = ConfigDict(extra="ignore", allow_inf_nan=False)
+    restore_on_quit: bool | None = None
+    units: Literal["kmh", "mph"] | None = None
+    jitter_m: float | None = Field(default=None, ge=0, le=50)
+    theme: Literal["dark", "light", "system"] | None = None
+    remote_enabled: bool | None = None
+    phone_address: str | None = Field(default=None, max_length=64)
+    auto_ready: bool | None = None
+    lid_awake: Literal["off", "spoofed", "open"] | None = None
+    default_udid: str | None = Field(default=None, max_length=64)
 
 
 class Rename(BaseModel):
@@ -74,10 +123,11 @@ class UseDevice(BaseModel):
 
 
 class Schedule(BaseModel):
-    at: float  # unix seconds
+    model_config = STRICT
+    at: float  # unix seconds, in the future (checked in the endpoint: "now" moves)
     kind: str = Field(pattern="^(location|route)$")
     payload: dict
-    label: str | None = None
+    label: str | None = Field(default=None, max_length=200)
 
 
 def tailscale_tunnel(netstat: str, ip: str) -> bool:
@@ -120,6 +170,9 @@ class App:
         self.clients: set[WebSocket] = set()
         self.lock = asyncio.Lock()
         self.route_task: asyncio.Task | None = None
+        self.route_lock = asyncio.Lock()
+        self.route_line: dict | None = None  # {id, coordinates}: fetched once by the UI, not sent every tick (M5)
+        self.route_end: dict | None = None  # {reason: finished|stopped, reset, at}: how the last route ended
         self.resume = asyncio.Event()
         self.caffeinate: subprocess.Popen | None = None
         self.auto_task: asyncio.Task | None = None
@@ -137,6 +190,7 @@ class App:
             "error": self.error,
             "location": self.location,
             "route": self.route and {k: v for k, v in self.route.items() if k != "points"},
+            "route_end": self.route_end,
             "known": [{**{k: d.get(k) for k in ("udid", "model", "wifi_allowed")}, "name": d.get("nickname") or d.get("name")}
                       for d in self.store.secret("devices") or []],
             "held": self.held(),
@@ -163,7 +217,7 @@ class App:
 
     def remote_known(self) -> bool:
         st = self.store
-        return not self.held() and bool(st.secret("last_udid") and (st.secret("wifi_ip") or st.settings()["phone_address"].strip()))
+        return not self.held() and bool(st.secret("last_udid") and (st.secret("wifi_ip") or str(st.settings()["phone_address"] or "").strip()))
 
     async def ensure_helper(self):
         """Lid-closed wake and phones away from the cable (remembered Wi-Fi/Tailscale addresses, which only the
@@ -424,8 +478,17 @@ class App:
         if self.phase == "ready":
             return
         if self.phone is None:
-            self.phone = PhoneClass()
-            await self.phone.connect()
+            if self.held():
+                raise DeviceError("held", "SpoofNow is disconnected. Click Connect first.")
+            # the phone picked from the list, else the one used last; never just whichever phone answers first
+            udid = (self.wanted and self.wanted[0]) or self.store.secret("last_udid")
+            phone = PhoneClass()
+            try:
+                await phone.connect(udid)
+            except BaseException:
+                await phone.close()
+                raise
+            self.phone = phone
         self.phase, self.error = "connecting", None
         await self.broadcast()
         t = time.monotonic()
@@ -437,7 +500,13 @@ class App:
             raise
         self.phase = "ready"
         log.info(f"ready in {time.monotonic() - t:.1f}s")
-        self.wifi_task = asyncio.create_task(self.learn_wifi_ip())
+        self.wifi_task = asyncio.create_task(self._learn_wifi_ip_logged())
+
+    async def _learn_wifi_ip_logged(self):
+        try:
+            await asyncio.wait_for(self.learn_wifi_ip(), 30)  # holds the device lock: never for long
+        except Exception as e:
+            log.warning(f"couldn't learn the phone's Wi-Fi address: {type(e).__name__}: {e}")
 
     async def learn_wifi_ip(self):
         """Remember the phone's current Wi-Fi address for the helper (a few seconds, once per ready)."""
@@ -500,49 +569,65 @@ class App:
 
     # ---- routes ----
     async def start_route(self, r: RouteStart):
-        await self.stop_route()
-        def trip():  # a fresh one each lap, so a looped route doesn't stop at the same lights every time
-            return geo.simulate(r.coordinates, r.speed_kmh, r.mode, r.road_kmh, r.lights)
-        points = trip()
-        self.route = {"state": "playing", "index": 0, "total": len(points), "speed_kmh": r.speed_kmh,
-                      "loop": r.loop, "mode": r.mode, "coordinates": r.coordinates, "now_kmh": 0.0,
-                      "stopped": False, "points": points}
-        self.resume.set()
-        self.route_task = asyncio.create_task(self._play(points, trip, r.loop, r.jitter_m))
+        async with self.route_lock:  # stop + start as one step: overlapping starts would leave two players
+            await self.stop_route()
+            def trip():  # a fresh one each lap, so a looped route doesn't stop at the same lights every time
+                return geo.simulate(r.coordinates, r.speed_kmh, r.mode, r.road_kmh, r.lights)
+            points = await asyncio.to_thread(trip)  # a long trip takes a moment: off the event loop
+            self.route_line = {"id": secrets.token_hex(4), "coordinates": r.coordinates}
+            route = {"state": "playing", "index": 0, "total": len(points), "speed_kmh": r.speed_kmh,
+                     "loop": r.loop, "mode": r.mode, "line_id": self.route_line["id"], "now_kmh": 0.0,
+                     "stopped": False, "points": points}
+            self.route, self.route_end = route, None
+            self.resume.set()
+            self.route_task = asyncio.create_task(self._play(route, trip, r.loop, r.jitter_m, r.end_action))
         await self.broadcast()
 
-    async def _play(self, points, trip, loop, jitter_m):
+    async def _play(self, route, trip, loop, jitter_m, end_action="stay"):
         loop_t = asyncio.get_running_loop()
+        points = route["points"]
         i, next_t = 0, loop_t.time()
         drift = geo.Drift(jitter_m) if jitter_m else None
+        finished = False
         try:
             while True:
                 if not self.resume.is_set():
                     await self.resume.wait()
                     next_t = loop_t.time()
                 p = drift(points[i]) if drift else points[i]
-                try:
-                    await self.device_call(lambda ph: ph.set_location(p[1], p[0]))
-                except DeviceError:
-                    self.pause_route()  # error is already in state; the user resumes after fixing it
-                    await self.broadcast()
-                    continue
+                async with self.lock:
+                    try:
+                        await self.ensure_ready()
+                        await self.phone.set_location(p[1], p[0])
+                        self.error = None
+                    except Exception as e:
+                        self.fail(e)
+                        self.pause_route()  # the error shows; the user resumes after fixing it
+                        await self.broadcast()
+                        continue
                 self.location = {"lat": p[1], "lon": p[0], "name": None}
-                self.route.update(index=i, now_kmh=round(points[i][2] * 3.6, 1),
-                                  stopped=points[i][2] == 0 and 0 < i < len(points) - 1)
+                route.update(index=i, now_kmh=round(points[i][2] * 3.6, 1),
+                             stopped=points[i][2] == 0 and 0 < i < len(points) - 1)
                 self.caffeinate_on()
-                await self.broadcast()
+                await self.broadcast()  # once per tick (M5)
                 i += 1
                 if i == len(points):
                     if not loop:
+                        finished = True
                         break
-                    i, points = 0, trip()
-                    self.route.update(points=points, total=len(points))
+                    i, points = 0, await asyncio.to_thread(trip)
+                    route.update(points=points, total=len(points))
                 next_t += 1
                 await asyncio.sleep(max(0.0, next_t - loop_t.time()))
         finally:
-            self.route, self.route_task = None, None
-            await self.broadcast()
+            if self.route_task is asyncio.current_task():  # a newer route may already be playing
+                self.route, self.route_task = None, None
+                self.route_end = {"reason": "finished" if finished else "stopped", "reset": False, "at": time.time()}
+                if finished and end_action == "reset":
+                    with contextlib.suppress(Exception):
+                        await self.restore()
+                        self.route_end["reset"] = True
+                await self.broadcast()
 
     def pause_route(self):
         if self.route:
@@ -556,7 +641,7 @@ class App:
 
     async def stop_route(self):
         task = self.route_task
-        if task:
+        if task and task is not asyncio.current_task():
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
@@ -564,15 +649,27 @@ class App:
     # ---- schedules ----
     async def run_schedules(self):
         while True:
-            for s in self.store.schedules():
-                if s["at"] <= time.time():
-                    self.store.delete_schedule(s["id"])
-                    with contextlib.suppress(DeviceError, ValueError):
-                        if s["kind"] == "location":
-                            await self.set_location(Spot(**s["payload"]))
-                        else:
-                            await self.start_route(RouteStart(**s["payload"]))
+            try:
+                for s in self.store.schedules():
+                    if s["at"] <= time.time():
+                        await self.run_schedule(s)
+            except Exception as e:  # never let one bad row stop every later schedule
+                log.exception(f"schedule loop: {e}")
             await asyncio.sleep(5)
+
+    async def run_schedule(self, s: dict):
+        self.store.delete_schedule(s["id"])  # runs once, even if it fails (no retry storm)
+        try:
+            if s["kind"] == "location":
+                await self.stop_route()
+                await self.set_location(Spot(**s["payload"]))
+            else:
+                await self.start_route(RouteStart(**s["payload"]))
+        except Exception as e:
+            log.warning(f"schedule {s['id']} ({s['kind']}) failed: {type(e).__name__}: {e}")
+            reason = e.message if isinstance(e, DeviceError) else "its saved details aren't valid any more"
+            self.error = {"code": "schedule_failed", "message": f"{s.get('label') or s['kind'].title()}: {reason}"}
+            await self.broadcast()
 
     async def shutdown(self):
         with contextlib.suppress(Exception):
@@ -594,19 +691,28 @@ _nominatim_last = 0.0
 _search_cache: dict[str, list] = {}
 
 
-async def nominatim_search(q: str, lang: str = "en"):
+SEARCH_CACHE_MAX = 300
+
+
+async def nominatim_search(q: str, lang: str = "en", lon: float | None = None, lat: float | None = None):
     global _nominatim_last
-    key = f"{lang}:{q}"
+    near = lon is not None and lat is not None
+    key = f"{lang}:{q}:{round(lon, 1) if near else ''},{round(lat, 1) if near else ''}"
     if key in _search_cache:
         return _search_cache[key]
+    params = {"q": q, "format": "jsonv2", "limit": 6, "accept-language": lang}
+    if near:  # prefer results around the map (not a hard limit: bounded=0)
+        params["viewbox"] = f"{lon - 2},{lat + 2},{lon + 2},{lat - 2}"
     async with _nominatim_lock:  # Nominatim policy: at most 1 request per second
         await asyncio.sleep(max(0.0, _nominatim_last + 1 - time.monotonic()))
         _nominatim_last = time.monotonic()
         r = await asyncio.to_thread(requests.get, "https://nominatim.openstreetmap.org/search",
-                                    params={"q": q, "format": "jsonv2", "limit": 6, "accept-language": lang},
+                                    params=params,
                                     headers={"User-Agent": USER_AGENT}, timeout=10)
     r.raise_for_status()
     out = [{"name": h["display_name"], "lat": float(h["lat"]), "lon": float(h["lon"])} for h in r.json()]
+    if len(_search_cache) >= SEARCH_CACHE_MAX:
+        _search_cache.pop(next(iter(_search_cache)))  # oldest first (dicts keep insertion order)
     _search_cache[key] = out
     return out
 
@@ -688,12 +794,29 @@ def create_app(store: Store | None = None) -> FastAPI:
         if is_local(host):
             return True
         real = store_.secret("remote_key")
-        return bool(store_.settings()["remote_enabled"] and real and key and hmac.compare_digest(key, real))
+        return bool(store_.settings()["remote_enabled"] and real and key and key.isascii()
+                    and hmac.compare_digest(key, real))
+
+    def same_site(headers) -> bool:
+        """Only this app's own pages. Host must be an IP or localhost (a DNS-rebinding page uses its own domain),
+        and a browser's Origin, when sent, must be this same host: another website open in a browser on this Mac
+        can't drive SpoofNow or watch the location."""
+        host = headers.get("host", "")
+        name = host.rsplit(":", 1)[0].strip("[]") if host.count(":") <= 1 or host.startswith("[") else host
+        if name != "localhost":
+            try:
+                ipaddress.ip_address(name)
+            except ValueError:
+                return False
+        origin = headers.get("origin")
+        return origin is None or origin == f"http://{host}"
 
     @api.middleware("http")
     async def remote_guard(request: Request, call_next):
         host = request.client.host if request.client else None
         given = request.query_params.get("key") or request.cookies.get("sn_key")
+        if not same_site(request.headers):
+            return PlainTextResponse("SpoofNow only answers its own pages.", 403)
         if not remote_ok(host, given) and request.url.path != "/apple-touch-icon.png":  # iOS may fetch the icon keyless
             return PlainTextResponse("SpoofNow: open the phone link from Settings on your Mac (scan the QR code).", 403)
         response = await call_next(request)
@@ -706,12 +829,21 @@ def create_app(store: Store | None = None) -> FastAPI:
         """Links for the phone remote: one per IPv4 address of this Mac (home Wi-Fi, Tailscale 100.x)."""
         if not is_local(request.client.host if request.client else None):
             raise HTTPException(403)
-        key = store_.secret("remote_key", lambda: secrets.token_urlsafe(24))
+        key = store_.secret("remote_key")
+        if not key:  # first time, or the remote was switched off (which retires the old key)
+            key = secrets.token_urlsafe(24)
+            store_.set_secret("remote_key", key)
         port = request.url.port
         out = await asyncio.to_thread(subprocess.run, ["ifconfig"], capture_output=True, text=True)
         ips = [ip for ip in re.findall(r"inet (\d+\.\d+\.\d+\.\d+)", out.stdout) if not ip.startswith("127.")]
         return {"enabled": store_.settings()["remote_enabled"], "port": port,
                 "links": [{"ip": ip, "tailscale": ip.startswith("100."), "url": f"http://{ip}:{port}/?key={key}"} for ip in ips]}
+
+    @api.exception_handler(RequestValidationError)
+    async def invalid(_, e: RequestValidationError):
+        msg = "; ".join(str(err.get("msg", "")) for err in e.errors())[:300]
+        code = "route_too_long" if "route_too_long" in msg else "invalid"
+        return JSONResponse({"code": code, "message": msg}, status_code=422)
 
     @api.exception_handler(DeviceError)
     async def device_error(_, e: DeviceError):
@@ -762,12 +894,16 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     @api.patch("/api/devices/{udid}")
     async def rename_device(udid: str, body: Nickname):
+        if udid not in {d["udid"] for d in store_.secret("devices") or []}:
+            raise HTTPException(404, {"code": "no_device", "message": "not a remembered device"})
         state.update_device(udid, nickname=body.name.strip() or None)
         await state.broadcast()
         return state.state()
 
     @api.delete("/api/devices/{udid}")
     async def forget_device(udid: str):
+        if udid not in {d["udid"] for d in store_.secret("devices") or []}:
+            raise HTTPException(404, {"code": "no_device", "message": "not a remembered device"})
         await state.forget_device(udid)
         return state.state()
 
@@ -790,12 +926,18 @@ def create_app(store: Store | None = None) -> FastAPI:
         return state.state()
 
     @api.get("/api/search")
-    async def search(q: str, lang: str = "en"):
-        q = q.strip()
+    async def search(q: str, lang: str = "en", near: str | None = None):
+        q = q.strip()[:200]
         if len(q) < 2:
             return []
         try:
-            return await nominatim_search(q, lang[:20])
+            lon, lat = (float(v) for v in near.split(",")) if near else (None, None)
+            if lon is not None and not (math.isfinite(lon) and math.isfinite(lat)):
+                lon = lat = None
+        except ValueError:
+            lon = lat = None
+        try:
+            return await nominatim_search(q, lang[:20], lon, lat)
         except requests.RequestException as e:
             raise HTTPException(502, {"code": "search_failed", "message": str(e)}) from e
 
@@ -807,6 +949,11 @@ def create_app(store: Store | None = None) -> FastAPI:
             return await osrm_route(body.stops, body.mode)
         except requests.RequestException as e:
             raise HTTPException(502, {"code": "route_failed", "message": str(e)}) from e
+
+    @api.get("/api/route/line")
+    async def route_line():
+        """The playing route's line; the live state only carries its id, so it isn't resent every second."""
+        return state.route_line if state.route else None
 
     @api.post("/api/route/start")
     async def route_start(body: RouteStart):
@@ -842,7 +989,8 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     @api.patch("/api/places/{pid}")
     async def rename_place(pid: int, body: Rename):
-        store_.rename_place(pid, body.name)
+        if not store_.rename_place(pid, body.name):
+            raise HTTPException(404, {"code": "not_found", "message": "no such place"})
         return {"ok": True}
 
     @api.delete("/api/places/{pid}")
@@ -864,9 +1012,14 @@ def create_app(store: Store | None = None) -> FastAPI:
         return store_.settings()
 
     @api.patch("/api/settings")
-    async def update_settings(changes: dict):
+    async def update_settings(body: SettingsPatch):
+        changes = body.model_dump(exclude_unset=True)
+        nullable = {"default_udid"}
+        changes = {k: v for k, v in changes.items() if v is not None or k in nullable}
         if changes.get("default_udid") is not None and changes["default_udid"] not in {d["udid"] for d in store_.secret("devices") or []}:
-            raise HTTPException(422, "default_udid must be a remembered phone")
+            raise HTTPException(422, {"code": "invalid", "message": "default_udid must be a remembered phone"})
+        if changes.get("remote_enabled") is False:  # switching the remote off retires the key: old links stop working
+            store_.set_secret("remote_key", None)
         store_.update_settings(changes)
         if "default_udid" in changes:
             state.aim_at_default()
@@ -883,6 +1036,8 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     @api.post("/api/schedules")
     async def add_schedule(body: Schedule):
+        if not (time.time() - 60 <= body.at <= time.time() + 366 * 86400):
+            raise HTTPException(422, {"code": "bad_schedule", "message": "pick a time in the coming year"})
         try:  # validate now, not at fire time
             (Spot if body.kind == "location" else RouteStart)(**body.payload)
         except ValidationError as e:
@@ -896,7 +1051,7 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     @api.websocket("/api/ws")
     async def ws(sock: WebSocket):
-        if not remote_ok(sock.client.host if sock.client else None, sock.cookies.get("sn_key")):
+        if not same_site(sock.headers) or not remote_ok(sock.client.host if sock.client else None, sock.cookies.get("sn_key")):
             await sock.close(code=1008)
             return
         await sock.accept()

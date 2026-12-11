@@ -1,6 +1,7 @@
 """SQLite persistence: saved places, history, settings, schedules."""
 
 import json
+import os
 import sqlite3
 import sys
 import time
@@ -8,6 +9,8 @@ from pathlib import Path
 
 DATA_DIR = (Path.home() / "Library/Application Support/SpoofNow" if sys.platform == "darwin"
             else Path.home() / ".spoofnow")
+if os.environ.get("SPOOFNOW_FAKE_DEVICE"):  # dev runs never touch the real app's data or its root helper's files
+    DATA_DIR = DATA_DIR.with_name(DATA_DIR.name + "-fake")
 
 DEFAULT_SETTINGS = {"restore_on_quit": True, "units": "kmh", "jitter_m": 0, "theme": "dark",
                     "remote_enabled": False, "phone_address": "", "auto_ready": True,
@@ -46,8 +49,9 @@ class Store:
     def add_place(self, name, lat, lon):
         return self._write("INSERT INTO places (name, lat, lon, created) VALUES (?,?,?,?)", name, lat, lon, time.time())
 
-    def rename_place(self, pid, name):
-        self._write("UPDATE places SET name=? WHERE id=?", name, pid)
+    def rename_place(self, pid, name) -> bool:
+        with self.db:
+            return self.db.execute("UPDATE places SET name=? WHERE id=?", (name, pid)).rowcount > 0
 
     def delete_place(self, pid):
         self._write("DELETE FROM places WHERE id=?", pid)
@@ -71,8 +75,12 @@ class Store:
     # settings
     def settings(self):
         s = dict(DEFAULT_SETTINGS)
-        s.update({r["key"]: json.loads(r["value"]) for r in self._rows("SELECT * FROM settings")
-                  if r["key"] in DEFAULT_SETTINGS})
+        for r in self._rows("SELECT * FROM settings"):
+            k, v = r["key"], json.loads(r["value"])
+            default = DEFAULT_SETTINGS.get(k, ...)
+            # a value of the wrong type (older build, hand edit) falls back to the default instead of crashing later
+            if default is not ... and (default is None or isinstance(v, type(default)) or (type(default) is int and isinstance(v, float))):
+                s[k] = v
         return s
 
     def secret(self, key: str, make=None):

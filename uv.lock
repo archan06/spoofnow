@@ -2021,8 +2021,10 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "packaging" },
     { name = "pymobiledevice3" },
     { name = "pywebview" },
+    { name = "requests" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -2036,8 +2038,10 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.165.2" },
+    { name = "packaging", specifier = ">=26.4" },
     { name = "pymobiledevice3", specifier = ">=11.69.1" },
     { name = "pywebview", specifier = ">=6.2.1" },
+    { name = "requests", specifier = ">=2.34.2" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.55.0" },
 ]
 

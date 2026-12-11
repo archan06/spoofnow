@@ -17,7 +17,7 @@ done
 iconutil -c icns "$ICONSET" -o build/SpoofNow.icns
 
 echo "3/3 app"
-uv run --group dev pyinstaller --noconfirm --clean --windowed --name SpoofNow \
+uv run --locked --group dev pyinstaller --noconfirm --clean --windowed --name SpoofNow \
   --icon "$PWD/build/SpoofNow.icns" \
   --osx-bundle-identifier local.spoofnow \
   --add-data "$PWD/frontend/dist:frontend/dist" \

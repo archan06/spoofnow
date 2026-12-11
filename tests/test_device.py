@@ -26,6 +26,8 @@ def test_outdated_helpers_finds_only_old_builds(monkeypatch):
         "  103 osascript -e do shell script \"/A/SpoofNow tunneld /log\" with administrator privileges",
         "  104 /usr/bin/python3 -m spoofnow tunneld /log /addr 55 /awake helper-v1",  # dev run, older marker
         "  105 /usr/sbin/somethingelse tunneld",
+        "  106 /Applications/SpoofNow.app/Contents/MacOS/SpoofNow tunneld-service /log /addr @/pid /awake helper-v1",  # boot service
+        "  107 /bin/zsh -c grep 'MacOS/SpoofNow tunneld ' notes.txt",  # merely mentions it: never killed
     ])
     monkeypatch.setattr(device.subprocess, "run", lambda *a, **k: sp.CompletedProcess(a, 0, stdout=ps))
     assert device.outdated_helpers() == [101, 104]
