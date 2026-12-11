@@ -91,6 +91,23 @@ tcp4       0      0  192.168.1.251.64437    192.168.1.250.49152    ESTABLISHED""
     assert tailscale_tunnel(out + "\ntcp4       0      0  100.64.1.2.64450       100.103.161.76.51524   ESTABLISHED", "100.103.161.76")
 
 
+def test_default_phone_is_dialed_first_and_cleared_on_forget(tmp_path):
+    store = Store(tmp_path / "t.db")
+    store.set_secret("devices", [{"udid": "A", "name": "Mine", "model": None, "wifi_ip": "10.0.0.5"},
+                                 {"udid": "B", "name": "Trap", "model": None, "wifi_ip": "10.0.0.9"}])
+    store.set_secret("last_udid", "A")
+    app = create_app(store)
+    app.state.app.ensure_helper = lambda: __import__("asyncio").sleep(0)
+    with TestClient(app, client=LOCAL) as c:
+        assert c.patch("/api/settings", json={"default_udid": "nope"}).status_code == 422
+        assert c.patch("/api/settings", json={"default_udid": "B"}).json()["default_udid"] == "B"
+        app.state.app.phone = None  # the fake phone is connected; aiming only happens with no phone
+        app.state.app.aim_at_default()
+        assert store.secret("last_udid") == "B" and store.secret("wifi_ip") == "10.0.0.9"
+        c.delete("/api/devices/B")
+        assert c.get("/api/settings").json()["default_udid"] is None
+
+
 def test_rename_device_keeps_phone_name_and_model(tmp_path):
     store = Store(tmp_path / "t.db")
     store.set_secret("devices", [{"udid": "A", "name": "iPad", "model": "iPhone15,4"}])

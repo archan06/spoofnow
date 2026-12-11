@@ -489,7 +489,7 @@ export function DevicePill({ live, online, onConnect, onUse, onDisconnect }: { l
 }
 
 // ---- Settings ----
-export function SettingsPanel({ settings, onChange, onWifi, canWifi, known, onForget }: { settings: Settings; onChange: (s: Partial<Settings>) => void; onWifi: () => void; canWifi: boolean; known: LiveState["known"]; onForget: (udid: string) => void }) {
+export function SettingsPanel({ settings, onChange, onWifi, canWifi, known, current, onForget }: { settings: Settings; onChange: (s: Partial<Settings>) => void; onWifi: () => void; canWifi: boolean; known: LiveState["known"]; current?: string; onForget: (udid: string) => void }) {
   const rename = useRename()
   return (
     <div className="flex flex-col gap-4 px-4 pb-4">
@@ -525,11 +525,17 @@ export function SettingsPanel({ settings, onChange, onWifi, canWifi, known, onFo
                   <span className="block truncate text-body text-ink">{k.name}</span>
                   <DeviceSub k={k} />
                 </span>
-                <Button variant="ghost" size="lg" onClick={() => onForget(k.udid)} aria-label={copy.device.forgetLabel(k.name)}>{copy.device.forget}</Button>
+                {settings.default_udid === k.udid
+                  ? <Button variant="ghost" size="lg" className="text-ready" onClick={() => onChange({ default_udid: null })} aria-label={copy.device.isDefaultLabel(k.name)}>{copy.device.isDefault}</Button>
+                  : <Button variant="ghost" size="lg" onClick={() => onChange({ default_udid: k.udid })} aria-label={copy.device.makeDefaultLabel(k.name)}>{copy.device.makeDefault}</Button>}
+                {k.udid === current
+                  ? <span className="px-2 text-small text-ink-muted">{copy.device.connectedNow}</span>
+                  : <Button variant="ghost" size="lg" onClick={() => onForget(k.udid)} aria-label={copy.device.forgetLabel(k.name)}>{copy.device.forget}</Button>}
               </li>
             ))}
           </ul>
         )}
+        {known.length > 0 && <p className="text-small text-ink-muted">{copy.device.defaultHint}</p>}
         {rename.menu}
       </section>
       <RemoteSection settings={settings} onChange={onChange} />

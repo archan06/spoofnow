@@ -11,7 +11,8 @@ DATA_DIR = (Path.home() / "Library/Application Support/SpoofNow" if sys.platform
 
 DEFAULT_SETTINGS = {"restore_on_quit": True, "units": "kmh", "jitter_m": 0, "theme": "dark",
                     "remote_enabled": False, "phone_address": "", "auto_ready": True,
-                    "lid_awake": "off"}  # off | spoofed | open
+                    "lid_awake": "off",  # off | spoofed | open
+                    "default_udid": None}  # phone to connect first (at launch, or when several are around)
 HISTORY_LIMIT = 50
 
 

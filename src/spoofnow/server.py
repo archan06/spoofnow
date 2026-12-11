@@ -217,7 +217,8 @@ class App:
                         phone = Phone()
                         try:
                             t = time.monotonic()
-                            await phone.connect(want or (last if last in serials else None))
+                            default = self.store.settings()["default_udid"]
+                            await phone.connect(want or next((u for u in (default, last) if u and u in serials), None))
                             log.info(f"found {phone.info.get('udid')} ({phone.info.get('connection')}) in {time.monotonic() - t:.1f}s")
                             self.phone, self.phase, self.error = phone, "found", None
                             self.remember_phone()
@@ -303,9 +304,21 @@ class App:
             self.store.set_secret("wifi_ip", old.get("wifi_ip"))
             self.write_addresses()
 
+    def aim_at_default(self):
+        """No phone yet: have the helper dial the default phone's addresses (not just the last one used)."""
+        default = self.store.settings()["default_udid"]
+        d = next((d for d in self.store.secret("devices") or [] if d["udid"] == default), None)
+        if self.phone or self.held() or not d or default == self.store.secret("last_udid"):
+            return
+        self.store.set_secret("last_udid", default)
+        self.store.set_secret("wifi_ip", d.get("wifi_ip"))
+        self.write_addresses()
+
     async def forget_device(self, udid: str):
         """Drop a phone from the device list; if it was the one the helper dials, stop dialing it."""
         self.store.set_secret("devices", [d for d in self.store.secret("devices") or [] if d["udid"] != udid])
+        if udid == self.store.settings()["default_udid"]:
+            self.store.update_settings({"default_udid": None})
         if udid == self.store.secret("last_udid"):
             self.store.set_secret("last_udid", None)
             self.store.set_secret("wifi_ip", None)
@@ -649,6 +662,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     @contextlib.asynccontextmanager
     async def lifespan(_):
         state.sync_awake()
+        state.aim_at_default()
         tasks = [asyncio.create_task(state.watch_devices()), asyncio.create_task(state.run_schedules())]
         if store_.settings()["lid_awake"] == "open" or state.remote_known():
             tasks.append(asyncio.create_task(state.start_helper()))
@@ -846,7 +860,11 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     @api.patch("/api/settings")
     async def update_settings(changes: dict):
+        if changes.get("default_udid") is not None and changes["default_udid"] not in {d["udid"] for d in store_.secret("devices") or []}:
+            raise HTTPException(422, "default_udid must be a remembered phone")
         store_.update_settings(changes)
+        if "default_udid" in changes:
+            state.aim_at_default()
         if "phone_address" in changes:
             state.write_addresses()
         if "lid_awake" in changes:

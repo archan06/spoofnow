@@ -31,7 +31,7 @@ function usePrefersDark() {
 
 export default function App() {
   const [live, online] = useLiveState()
-  const [settings, setSettings] = useState<Settings>({ restore_on_quit: true, units: "kmh", jitter_m: 0, theme: "dark", remote_enabled: false, phone_address: "", auto_ready: true, lid_awake: "off" })
+  const [settings, setSettings] = useState<Settings>({ restore_on_quit: true, units: "kmh", jitter_m: 0, theme: "dark", remote_enabled: false, phone_address: "", auto_ready: true, lid_awake: "off", default_udid: null })
   const [places, setPlaces] = useState<Place[]>([])
   const [history, setHistory] = useState<HistoryItem[]>([])
   const [schedules, setSchedules] = useState<Schedule[]>([])
@@ -256,7 +256,7 @@ export default function App() {
             <SettingsPanel
               settings={settings}
               canWifi={live.device?.connection === "usb"}
-              known={live.known.filter((k) => k.udid !== live.device?.udid)}
+              known={live.known} current={live.device?.udid}
               onForget={(udid) => api.forgetDevice(udid).catch(showError)}
               onChange={async (c) => { setSettings((s) => ({ ...s, ...c })); try { setSettings(await api.updateSettings(c)) } catch (e) { showError(e) } }}
               onWifi={async () => { try { await api.wifi(); toast.success(copy.settings.wifiOn) } catch (e) { showError(e) } }}
