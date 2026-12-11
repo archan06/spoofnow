@@ -23,8 +23,8 @@ from pydantic import BaseModel, Field, ValidationError
 from pymobiledevice3 import usbmux
 
 from . import geo
-from .device import (ADDRESSES_FILE, AWAKE_FILE, DeviceError, FakePhone, Phone, explain, outdated_helpers,
-                     start_tunneld, stop_tunneld, tunnel_udids, tunneld_running)
+from .device import (ADDRESSES_FILE, AWAKE_FILE, HELPER_VERSION, DeviceError, FakePhone, Phone, explain,
+                     outdated_helpers, service_version, start_tunneld, stop_tunneld, tunnel_udids, tunneld_running)
 from .store import DATA_DIR, Store
 
 TAILSCALE_CLI = ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"]
@@ -169,6 +169,11 @@ class App:
         """Lid-closed wake and phones away from the cable (remembered Wi-Fi/Tailscale addresses, which only the
         helper dials) need the root helper before any phone shows up (asks for the password)."""
         if PhoneClass is FakePhone or (self.store.settings()["lid_awake"] == "off" and not self.remote_known()):
+            return
+        version = await asyncio.to_thread(service_version)
+        if version:  # boot service: never ask for the password; launchd restarts it if it died
+            if version != HELPER_VERSION:
+                log.warning(f"boot service runs {version}, this build wants {HELPER_VERSION}: run packaging/install.sh")
             return
         stale = await asyncio.to_thread(outdated_helpers)
         if stale or not await tunneld_running():

@@ -20,7 +20,7 @@ def test_supervisor_keeps_awake_on_request_and_restores_when_app_quits(tmp_path)
     helper = subprocess.Popen([sys.executable, "-c", f"""
 import time
 from spoofnow.__main__ import _supervise
-_supervise({app.pid}, {str(awake)!r}, ({str(fake_pmset)!r},))
+_supervise(str({app.pid}), {str(awake)!r}, ({str(fake_pmset)!r},))
 time.sleep(30)
 """])
     time.sleep(1)
@@ -62,3 +62,33 @@ def test_remote_port_waits_for_a_quitting_app_then_falls_back(monkeypatch):
     assert m._remote_port(wait_s=0.6) != m.REMOTE_PORT          # still taken: any free port
     threading.Timer(0.4, held.close).start()                     # the old app finishes quitting
     assert m._remote_port(wait_s=5) == m.REMOTE_PORT
+
+
+def test_boot_service_stays_up_and_follows_the_app_through_its_pid_file(tmp_path):
+    import os
+    from spoofnow.__main__ import _app_alive
+    pid_file = tmp_path / "app.pid"
+    assert not _app_alive(f"@{pid_file}")                 # app never opened
+    pid_file.write_text(str(os.getpid()))
+    assert _app_alive(f"@{pid_file}")
+    awake, calls = tmp_path / "awake", tmp_path / "calls"
+    awake.write_text("1")
+    fake_pmset = tmp_path / "pmset"
+    fake_pmset.write_text(f"#!/bin/sh\necho \"$@\" >> {calls}\n")
+    fake_pmset.chmod(0o755)
+    helper = subprocess.Popen([sys.executable, "-c", f"""
+import time
+from spoofnow.__main__ import _supervise
+_supervise("@{pid_file}", {str(awake)!r}, ({str(fake_pmset)!r},), service=True)
+time.sleep(30)
+"""])
+    time.sleep(1)
+    assert calls.read_text().split("\n")[0] == "-a disablesleep 1"      # app open and asking
+    pid_file.unlink()                                                    # app quit
+    time.sleep(2.5)
+    assert helper.poll() is None                                         # the service keeps running
+    assert calls.read_text().strip().split("\n")[-1] == "-a disablesleep 0"
+    pid_file.write_text(str(os.getpid()))                                # app opened again
+    time.sleep(2.5)
+    assert calls.read_text().strip().split("\n")[-1] == "-a disablesleep 1"
+    helper.kill()

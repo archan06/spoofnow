@@ -8,6 +8,7 @@ iOS < 17: developer DDI mount -> com.apple.dt.simulatelocation (persists without
 import asyncio
 import contextlib
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -43,8 +44,20 @@ AWAKE_FILE = DATA_DIR / "keep_awake"  # "1" = the root helper keeps the Mac awak
 ADDRESSES_FILE = DATA_DIR / "phone_addresses.json"  # read by the root helper; written by the app (server.py)
 # Last argument of the helper's command line. Bump it whenever the helper changes: a running helper without the
 # current marker came from an older build (they never quit on their own), so the app replaces it.
-HELPER_VERSION = "helper-v4"  # v3: RemotePairing dialing (Tailscale); v4: dial addresses in parallel, every 5 s
+HELPER_VERSION = "helper-v5"  # v3: RemotePairing dialing (Tailscale); v4: dial addresses in parallel, every 5 s; v5: boot service mode
 TUNNELD_LOG = Path.home() / "Library/Logs/SpoofNow/tunneld.log"
+APP_PID_FILE = DATA_DIR / "app.pid"  # the open app's pid, for the boot service's supervisor
+# packaging/install.sh installs the helper as a launchd service: running from boot, so no password prompt.
+SERVICE_PLIST = Path("/Library/LaunchDaemons/local.spoofnow.helper.plist")
+
+
+def service_version() -> str | None:
+    """The helper version the boot service runs ("helper-vN"), or None if it isn't installed."""
+    try:
+        text = SERVICE_PLIST.read_text()
+    except OSError:
+        return None
+    return next((w for w in re.findall(r"helper-v\d+", text)), "unknown")
 
 
 class DeviceError(Exception):

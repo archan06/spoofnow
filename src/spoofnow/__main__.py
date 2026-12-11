@@ -2,6 +2,7 @@
 spoofnow serve      API only on 127.0.0.1:8765 (frontend dev server proxies to it)
 spoofnow tunneld LOG [ADDRESSES [APP_PID [AWAKE_FILE]]]  the root tunnel helper, started through the macOS admin prompt"""
 
+import contextlib
 import faulthandler
 import os
 import socket
@@ -35,10 +36,22 @@ REMOTE_PORT = 8766  # fixed, so a phone bookmark keeps working
 PMSET = ("/usr/bin/pmset",)
 
 
-def _supervise(pid: int, awake_file: str | None = None, pmset: tuple[str, ...] = PMSET) -> None:
+def _app_alive(pid: str) -> bool:
+    """pid is a number, or "@<file>" holding the app's current pid (the boot service outlives app launches)."""
+    try:
+        n = int(Path(pid[1:]).read_text().strip()) if pid.startswith("@") else int(pid)
+        os.kill(n, 0)
+        return True
+    except PermissionError:
+        return True  # alive, owned by someone else
+    except (OSError, ValueError):
+        return False
+
+
+def _supervise(pid: str, awake_file: str | None = None, pmset: tuple[str, ...] = PMSET, service: bool = False) -> None:
     """Runs beside tunneld as root: keeps the Mac awake with the lid closed while the app asks for it
-    (awake_file holds "1" or "0"), and ends the helper once the app that started it is gone (quit or crash),
-    putting sleep back first. tunneld's own /shutdown signal doesn't take effect in the daemonized helper."""
+    (awake_file holds "1" or "0"). When the app is gone (quit or crash) sleep goes back on first; the helper the app
+    started then ends (tunneld's /shutdown doesn't work in the daemonized helper), the boot service keeps waiting."""
     import subprocess
 
     applied = None
@@ -51,15 +64,12 @@ def _supervise(pid: int, awake_file: str | None = None, pmset: tuple[str, ...] =
 
     def watch() -> None:
         while True:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
+            if not _app_alive(pid):
                 if applied:
                     apply(False)
-                os._exit(0)  # the kernel closes the tunnels with the process
-            except PermissionError:
-                pass  # still alive, owned by someone else
-            if awake_file:
+                if not service:
+                    os._exit(0)  # the kernel closes the tunnels with the process
+            elif awake_file:
                 try:
                     with open(awake_file) as f:
                         apply(f.read().strip() == "1")
@@ -96,15 +106,22 @@ def _serve(port: int, host: str = "127.0.0.1"):
 
 def run() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd == "tunneld":
-        if len(sys.argv) > 2:
+    # tunneld: started by the app through the admin prompt, ends with the app.
+    # tunneld-service: started by launchd at boot (packaging/install.sh), no password; idle while the app is closed.
+    if cmd in ("tunneld", "tunneld-service"):
+        service = cmd == "tunneld-service"
+        if service:  # launchd keeps track of it and sends its output to the log
+            faulthandler.enable()
+            print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} tunneld service starting (pid {os.getpid()})", flush=True)
+        elif len(sys.argv) > 2:
             _daemonize(sys.argv[2])
+        pid = sys.argv[4] if len(sys.argv) > 4 else None
         if len(sys.argv) > 3:  # phones at remembered Wi-Fi addresses; root has its own home, so the path comes in
             from .remote_tunnel import install
 
-            install(sys.argv[3])
-        if len(sys.argv) > 4:
-            _supervise(int(sys.argv[4]), sys.argv[5] if len(sys.argv) > 5 else None)
+            install(sys.argv[3], alive=(lambda: _app_alive(pid)) if pid else None)
+        if pid:
+            _supervise(pid, sys.argv[5] if len(sys.argv) > 5 else None, service=service)
         from pymobiledevice3.__main__ import main
 
         sys.argv = ["pymobiledevice3", "remote", "tunneld"]
@@ -120,6 +137,11 @@ def run() -> None:
         log_dir.mkdir(parents=True, exist_ok=True)  # timings of finding and readying phones, for slow-connect reports
         logging.basicConfig(filename=log_dir / "app.log", level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
         logging.getLogger("pymobiledevice3").setLevel(logging.WARNING)
+        from .device import APP_PID_FILE
+
+        with contextlib.suppress(OSError):  # the boot service reads it to know the app is open
+            APP_PID_FILE.parent.mkdir(parents=True, exist_ok=True)
+            APP_PID_FILE.write_text(str(os.getpid()))
 
         # All interfaces, so the phone remote can reach it; server.py refuses anything not from this Mac unless
         # the remote is switched on and the request has the key. Falls back to a free port if 8766 stays taken;
@@ -135,6 +157,8 @@ def run() -> None:
         webview.start()
         server.should_exit = True  # runs the API shutdown: restore location, stop tunneld
         thread.join(15)
+        with contextlib.suppress(OSError):  # a stale pid could be reused by another process
+            APP_PID_FILE.unlink()
 
 
 if __name__ == "__main__":

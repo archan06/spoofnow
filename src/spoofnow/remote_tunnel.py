@@ -84,20 +84,21 @@ async def _try(core, a: dict) -> None:
         log.info(f"{a['ip']} not reachable: {type(e).__name__}: {e}")
 
 
-async def _monitor(core, path: Path) -> None:
+async def _monitor(core, path: Path, alive=None) -> None:
     while True:
-        # all at once: a home address that just went dead (15 s timeout) mustn't hold up the Tailscale one
-        await asyncio.gather(*(_try(core, a) for a in _read(path)))
+        if alive is None or alive():  # the boot service doesn't dial while the app is closed
+            # all at once: a home address that just went dead (15 s timeout) mustn't hold up the Tailscale one
+            await asyncio.gather(*(_try(core, a) for a in _read(path)))
         await asyncio.sleep(RETRY_SECONDS)
 
 
-def install(addresses_file: str) -> None:
-    """Make every TunneldCore started in this process also dial the addresses in the file."""
+def install(addresses_file: str, alive=None) -> None:
+    """Make every TunneldCore started in this process also dial the addresses in the file (only while alive())."""
     path = Path(addresses_file)
     start = tunneld_server.TunneldCore.start
 
     def start_with_addresses(self) -> None:
         start(self)
-        self.tasks.append(asyncio.create_task(_monitor(self, path), name="spoofnow-addresses"))
+        self.tasks.append(asyncio.create_task(_monitor(self, path, alive), name="spoofnow-addresses"))
 
     tunneld_server.TunneldCore.start = start_with_addresses
