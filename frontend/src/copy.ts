@@ -36,7 +36,7 @@ export const copy = {
   },
 
   route: {
-    empty: "Add at least two stops. Search for a place or click the map.",
+    empty: "Add at least two stops. Search for a place, pick a saved one or click the map.",
     stops: "Stops",
     title: "Route",
     preview: "Preview",
@@ -62,6 +62,9 @@ export const copy = {
     left: (time: string) => `${time} left`,
     more: "More options",
     removeStop: (name: string) => `Remove ${name}`,
+    startFromSaved: "Start from a saved place",
+    addFromSaved: "Add a saved place",
+    addSaved: (name: string) => `Add ${name} as a stop`,
     mode: "Travel by",
     walk: "Walk",
     cycle: "Cycle",

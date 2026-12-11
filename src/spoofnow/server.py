@@ -675,7 +675,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     async def remote_guard(request: Request, call_next):
         host = request.client.host if request.client else None
         given = request.query_params.get("key") or request.cookies.get("sn_key")
-        if not remote_ok(host, given):
+        if not remote_ok(host, given) and request.url.path != "/apple-touch-icon.png":  # iOS may fetch the icon keyless
             return PlainTextResponse("SpoofNow: open the phone link from Settings on your Mac (scan the QR code).", 403)
         response = await call_next(request)
         if not is_local(host) and request.query_params.get("key"):  # remember the key so bookmarks work

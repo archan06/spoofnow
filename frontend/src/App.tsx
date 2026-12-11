@@ -219,20 +219,20 @@ export default function App() {
       />
 
       {/* top: one command bar in the middle (device · search · mode) */}
-      <div className="glass absolute top-4 left-1/2 z-10 flex w-[min(720px,calc(100%-32px))] -translate-x-1/2 items-center rounded-full">
+      <div className="glass absolute top-[calc(env(safe-area-inset-top,0px)+16px)] left-1/2 z-10 flex w-[min(720px,calc(100%-32px))] -translate-x-1/2 items-center rounded-full max-[760px]:top-[calc(env(safe-area-inset-top,0px)+8px)] max-[760px]:w-[calc(100%-24px)] max-[760px]:flex-wrap max-[760px]:rounded-[22px]">
         <DevicePill live={live} online={online} onConnect={() => api.connect().catch(showError)} onUse={(udid) => api.useDevice(udid).catch(showError)} onDisconnect={() => api.disconnect().catch(showError)} />
         <span className="h-5 w-px bg-contour" aria-hidden />
         <div className="min-w-0 flex-1">
           <SearchBar ref={search} placeholder={isRoute ? copy.search.placeholderRoute : copy.search.placeholder} onChoose={choose} />
         </div>
-        <SegmentedControl label={copy.tabs.label} value={isRoute ? "route" : "static"} className="mr-1 border-0 bg-ink/5 p-0.5 [&_button]:h-8 [&_button]:px-3.5"
+        <SegmentedControl label={copy.tabs.label} value={isRoute ? "route" : "static"} className="mr-1 border-0 bg-ink/5 p-0.5 [&_button]:h-8 [&_button]:px-3.5 max-[760px]:mx-1 max-[760px]:mb-1 max-[760px]:flex max-[760px]:w-full max-[760px]:[&_button]:h-9 max-[760px]:[&_button]:flex-1"
           onValueChange={(v) => { setShowSettings(false); setTab(v === "route" ? "route" : "location") }}
           options={[{ value: "static", label: copy.tabs.static }, { value: "route", label: copy.tabs.route }]} />
       </div>
 
       {/* right panel */}
       <aside aria-label={panelTitle}
-        className="glass absolute top-[76px] right-6 z-10 flex max-h-[calc(100%-160px)] w-[330px] flex-col overflow-hidden rounded-[22px] max-[760px]:inset-x-3 max-[760px]:top-auto max-[760px]:bottom-[80px] max-[760px]:max-h-[45%] max-[760px]:w-auto">
+        className="glass absolute top-[76px] right-6 z-10 flex max-h-[calc(100%-160px)] w-[330px] flex-col overflow-hidden rounded-[22px] max-[760px]:inset-x-3 max-[760px]:top-auto max-[760px]:bottom-[calc(env(safe-area-inset-bottom,0px)+96px)] max-[760px]:max-h-[45%] max-[760px]:rounded-[20px] max-[760px]:w-auto">
         <header className="flex items-center gap-1 border-b border-contour py-2.5 pr-2.5 pl-4">
           <h2 className="mr-auto text-title font-semibold tracking-tight text-ink">{panelTitle}</h2>
           {showSettings ? (
@@ -267,6 +267,7 @@ export default function App() {
               loop={loop} setLoop={setLoop} realistic={realistic} setRealistic={setRealistic} jitter={jitter} setJitter={setJitter} endAction={endAction} setEndAction={setEndAction}
               plan={plan} planning={planning} planError={planError} units={settings.units} live={live}
               onAddStop={() => search.current?.focus()}
+              places={places} onAddPlace={choose}
             />
           ) : tab === "location" ? (
             <LocationPanel selected={selected} live={live} busy={busy} onRestore={restore} onSave={savePlace} />
@@ -294,7 +295,7 @@ export default function App() {
       </aside>
 
       {/* bottom: one dock in the middle (settings · locate · zoom | the main action or playback) */}
-      <div className="glass absolute bottom-5 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-full p-1">
+      <div className="glass absolute bottom-[calc(env(safe-area-inset-bottom,0px)+20px)] left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 rounded-full p-1 max-[760px]:bottom-[calc(env(safe-area-inset-bottom,0px)+34px)]">
         <button type="button" className="map-btn" aria-label={copy.device.settings} aria-pressed={showSettings} onClick={() => setShowSettings((v) => !v)}><Gear className="size-4" aria-hidden /></button>
         <button type="button" className="map-btn" disabled={!live.location} aria-label={copy.map.locate}
           onClick={() => live.location && setFocus({ center: [live.location.lon, live.location.lat], key: Date.now() })}><LocateFixed className="size-4" aria-hidden /></button>

@@ -36,6 +36,9 @@ def test_phone_remote_needs_switch_and_key(tmp_path):
         assert phone.get(f"/api/state?key={key}").status_code == 200        # key sets a cookie
         assert phone.get("/api/state").status_code == 200                    # cookie remembered
         assert phone.get("/api/remote").status_code == 403                   # links stay Mac-only
+    with TestClient(app, client=PHONE) as stranger:
+        assert stranger.get("/apple-touch-icon.png").status_code != 403    # home-screen icon needs no key
+        assert stranger.get("/api/state").status_code == 403
 
 
 def test_use_device_picks_a_remembered_phone(tmp_path, monkeypatch):

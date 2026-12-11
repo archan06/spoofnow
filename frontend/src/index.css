@@ -108,6 +108,13 @@
 @layer base {
   * { @apply border-border; }
   html, body, #root { height: 100%; }
+  /* phone: no grey tap flash, no rubber-band/pull-to-refresh behind the map, no landscape font inflation */
+  html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; overscroll-behavior: none; }
+  body { overscroll-behavior: none; }
+  /* iOS zooms into inputs under 16px and doesn't zoom back out */
+  @media (pointer: coarse) { input, textarea, select { font-size: 16px; } }
+  /* controls: no 300 ms tap wait, no text selection or callout on long-press */
+  button, [role="button"], [role="radio"], [role="tab"] { touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   body { @apply bg-background text-foreground font-sans text-body antialiased; overflow: hidden; }
   :focus-visible { outline: 2px solid var(--overprint); outline-offset: 2px; }
   input { caret-color: var(--overprint); }
@@ -132,9 +139,11 @@
 @layer components {
 .map-btn {
   display: grid; place-items: center; width: 38px; height: 38px; border-radius: 9999px; cursor: pointer;
-  color: var(--ink); transition: background-color .15s;
+  color: var(--ink); transition: background-color .15s, transform .1s ease-out;
 }
-.map-btn:hover { background: color-mix(in oklab, var(--ink) 10%, transparent); }
+@media (hover: hover) and (pointer: fine) { .map-btn:hover { background: color-mix(in oklab, var(--ink) 10%, transparent); } }
+.map-btn:active { background: color-mix(in oklab, var(--ink) 14%, transparent); transform: scale(.94); }
+@media (pointer: coarse) { .map-btn { width: 44px; height: 44px; } }
 .map-btn:disabled { cursor: default; opacity: .4; background: none; }
 }
 
@@ -168,3 +177,6 @@
   .sn-pin.drop svg, .sn-pin.drop .sn-ring { animation: none; }
   .sn-pin.drop .sn-ring { opacity: 0; }
 }
+
+/* map logo and attribution sit above the home indicator */
+.maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right { bottom: env(safe-area-inset-bottom, 0px); }

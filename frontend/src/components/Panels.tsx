@@ -159,6 +159,8 @@ export function RoutePanel(p: {
   units: Settings["units"]
   live: LiveState
   onAddStop: () => void
+  places: Place[]
+  onAddPlace: (s: Spot) => void
 }) {
   const r = p.live.route
   const n = p.stops.length
@@ -183,7 +185,7 @@ export function RoutePanel(p: {
               <span className="block text-label text-ink-muted">{copy.route.stopRole(i, n)}</span>
             </span>
             {!r && (
-              <Button variant="ghost" size="icon-sm" className="rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+              <Button variant="ghost" size="icon-sm" className="rounded-full opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
                 onClick={() => p.setStops(p.stops.filter((_, j) => j !== i))} aria-label={copy.route.removeStop(placeTitle(s))}>
                 <X aria-hidden />
               </Button>
@@ -198,6 +200,20 @@ export function RoutePanel(p: {
           </button>
         </li>
       </ol>
+      {!r && p.places.length > 0 && (
+        <div className="px-4 pb-3">
+          <p className="mb-1.5 text-label text-ink-muted">{n === 0 ? copy.route.startFromSaved : copy.route.addFromSaved}</p>
+          <div className="-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 [scrollbar-width:none]">
+            {p.places.map((pl) => (
+              <button key={pl.id} type="button" onClick={() => p.onAddPlace({ lat: pl.lat, lon: pl.lon, name: pl.name })}
+                aria-label={copy.route.addSaved(pl.name)}
+                className="h-8 max-w-[180px] shrink-0 cursor-pointer truncate rounded-full border border-contour px-3 text-label text-ink transition-[background-color,transform] duration-100 ease-out hover:bg-ink/8 active:scale-[.97] active:bg-ink/12">
+                {pl.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {n < 2 && <p className="px-4 pb-3 text-label text-ink-muted">{copy.route.empty}</p>}
 
       <fieldset disabled={!!r} className="flex flex-col gap-3.5 border-t border-contour px-4 py-4 disabled:opacity-60">
