@@ -111,8 +111,6 @@
   /* phone: no grey tap flash, no rubber-band/pull-to-refresh behind the map, no landscape font inflation */
   html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; overscroll-behavior: none; }
   body { overscroll-behavior: none; }
-  /* iOS zooms into inputs under 16px and doesn't zoom back out */
-  @media (pointer: coarse) { input, textarea, select { font-size: 16px; } }
   /* controls: no 300 ms tap wait, no text selection or callout on long-press */
   button, [role="button"], [role="radio"], [role="tab"] { touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   body { @apply bg-background text-foreground font-sans text-body antialiased; overflow: hidden; }
@@ -180,3 +178,6 @@
 
 /* map logo and attribution sit above the home indicator */
 .maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right { bottom: env(safe-area-inset-bottom, 0px); }
+
+/* iOS zooms into inputs under 16px and doesn't zoom back out. Unlayered on purpose: it must beat utilities like text-body. */
+@media (pointer: coarse) { input, textarea, select { font-size: 16px; } }
