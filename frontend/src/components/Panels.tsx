@@ -203,11 +203,11 @@ export function RoutePanel(p: {
       {!r && p.places.length > 0 && (
         <div className="px-4 pb-3">
           <p className="mb-1.5 text-label text-ink-muted">{n === 0 ? copy.route.startFromSaved : copy.route.addFromSaved}</p>
-          <div className="-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 [scrollbar-width:none]">
+          <div className="flex max-h-[104px] flex-wrap gap-1.5 overflow-y-auto overscroll-contain">
             {p.places.map((pl) => (
               <button key={pl.id} type="button" onClick={() => p.onAddPlace({ lat: pl.lat, lon: pl.lon, name: pl.name })}
                 aria-label={copy.route.addSaved(pl.name)}
-                className="h-8 max-w-[180px] shrink-0 cursor-pointer truncate rounded-full border border-contour px-3 text-label text-ink transition-[background-color,transform] duration-100 ease-out hover:bg-ink/8 active:scale-[.97] active:bg-ink/12">
+                className="h-8 max-w-[180px] shrink-0 cursor-pointer truncate rounded-full border border-contour px-3 text-label [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:px-4 text-ink transition-[background-color,transform] duration-100 ease-out hover:bg-ink/8 active:scale-[.97] active:bg-ink/12">
                 {pl.name}
               </button>
             ))}
@@ -468,7 +468,7 @@ export function DevicePill({ live, online, onConnect, onUse, onDisconnect }: { l
           <p className="flex items-center gap-2 truncate text-body font-medium text-ink">{busy && <Loader size={16} label={copy.device.connectingShort} className="text-warn" />}{d ? d.name : waitingName || copy.device.disconnected}</p>
           <p className="text-label text-ink-muted">{d ? `${copy.device.ios(d.ios)}, ${linkLabel}. ${state}` : state}</p>
           {live.phase === "connecting" && <p className="text-label text-ink-muted">{copy.device.connectingHint}</p>}
-          {online && live.error && <p className="mt-2 text-label text-error" role="alert">{errorText(live.error.code, live.error.message)}</p>}
+          {online && live.error && <p className="mt-2 text-label text-error" role="alert">{live.error.code === "schedule_failed" ? live.error.message : errorText(live.error.code, live.error.message)}</p>}
           {online && live.phase === "found" && <Button variant="outline" size="lg" className="mt-3 w-full rounded-full" onClick={onConnect}>{copy.device.connect}</Button>}
           {online && live.held && <Button variant="outline" size="lg" className="mt-3 w-full rounded-full" onClick={onConnect}>{copy.device.reconnect}</Button>}
           {(d || busy) && <Button variant="ghost" size="lg" className="mt-2 w-full rounded-full text-ink-muted" onClick={() => { onDisconnect(); setOpen(false) }}>{copy.device.disconnect}</Button>}

@@ -36,22 +36,49 @@ REMOTE_PORT = 8766  # fixed, so a phone bookmark keeps working
 PMSET = ("/usr/bin/pmset",)
 
 
+def _is_spoofnow(n: int) -> bool:
+    """The process is a SpoofNow app (not some other process that got a crashed app's pid, nor a helper)."""
+    import subprocess
+
+    cmd = subprocess.run(["ps", "-o", "command=", "-p", str(n)], capture_output=True, text=True).stdout.strip()
+    return bool(cmd) and " tunneld" not in cmd and ("MacOS/SpoofNow" in cmd or "spoofnow" in cmd.lower())
+
+
 def _app_alive(pid: str) -> bool:
-    """pid is a number, or "@<file>" holding the app's current pid (the boot service outlives app launches)."""
+    """pid is a number, or "@<file>" holding the app's current pid (the service is started per app launch). A pid
+    from the file must also be a SpoofNow process: a crash leaves the file behind and the pid gets reused."""
     try:
-        n = int(Path(pid[1:]).read_text().strip()) if pid.startswith("@") else int(pid)
-        os.kill(n, 0)
-        return True
-    except PermissionError:
-        return True  # alive, owned by someone else
+        from_file = pid.startswith("@")
+        n = int(Path(pid[1:]).read_text().strip()) if from_file else int(pid)
+        try:
+            os.kill(n, 0)
+        except PermissionError:
+            pass  # alive, owned by someone else
+        return _is_spoofnow(n) if from_file else True
     except (OSError, ValueError):
         return False
 
 
+def _give_back_pair_records() -> None:
+    """Pair records root writes in the user's ~/.pymobiledevice3 stay readable and rewritable by the app (as the
+    user); a root-owned record made later reconnects fail as 'connection lost'."""
+    import pwd
+
+    user = os.environ.get("SUDO_USER")
+    if os.geteuid() != 0 or not user:
+        return
+    with contextlib.suppress(OSError, KeyError):
+        pw = pwd.getpwnam(user)
+        for f in Path(pw.pw_dir, ".pymobiledevice3").iterdir():
+            if f.is_file() and f.stat().st_uid == 0:
+                os.chown(f, pw.pw_uid, pw.pw_gid)
+
+
 def _supervise(pid: str, awake_file: str | None = None, pmset: tuple[str, ...] = PMSET, service: bool = False) -> None:
     """Runs beside tunneld as root: keeps the Mac awake with the lid closed while the app asks for it
-    (awake_file holds "1" or "0"). When the app is gone (quit or crash) sleep goes back on first; the helper the app
-    started then ends (tunneld's /shutdown doesn't work in the daemonized helper), the boot service keeps waiting."""
+    (awake_file holds "1" or "0"). When the app is gone (quit, crash, never started) sleep goes back on and the
+    helper ends; tunneld's /shutdown doesn't work in the daemonized helper. The launchd service also removes a
+    crashed app's pid file, so launchd (KeepAlive PathState on that file) doesn't start it again until the app does."""
     import subprocess
 
     applied = None
@@ -64,11 +91,14 @@ def _supervise(pid: str, awake_file: str | None = None, pmset: tuple[str, ...] =
 
     def watch() -> None:
         while True:
+            _give_back_pair_records()
             if not _app_alive(pid):
-                if applied:
+                if applied is not False:  # also when this helper never set it: a killed one may have left it off
                     apply(False)
-                if not service:
-                    os._exit(0)  # the kernel closes the tunnels with the process
+                if service and pid.startswith("@"):
+                    with contextlib.suppress(OSError):
+                        Path(pid[1:]).unlink()
+                os._exit(0)  # the kernel closes the tunnels with the process
             elif awake_file:
                 try:
                     with open(awake_file) as f:
@@ -84,9 +114,12 @@ def _remote_port(wait_s: float = 15) -> int:
     """8766 if it frees up within wait_s (uvicorn sets SO_REUSEADDR, so TIME_WAIT doesn't count), else any free port."""
     deadline = time.monotonic() + wait_s
     while True:
-        with socket.socket() as s:
+        with socket.socket() as s, socket.socket() as probe:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
+                # with SO_REUSEADDR a wildcard bind succeeds beside another app's 127.0.0.1 listener: check that too
+                if probe.connect_ex(("127.0.0.1", REMOTE_PORT)) == 0:
+                    raise OSError("in use on 127.0.0.1")
                 s.bind(("0.0.0.0", REMOTE_PORT))
                 return REMOTE_PORT
             except OSError:

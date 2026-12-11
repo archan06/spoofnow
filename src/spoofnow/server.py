@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 from pymobiledevice3 import usbmux
 
 from . import geo
@@ -63,7 +63,14 @@ class Spot(BaseModel):
     model_config = STRICT
     lat: float = Field(ge=-90, le=90)
     lon: float = Field(ge=-180, le=180)
-    name: str | None = Field(default=None, max_length=300)
+    # blank names become None (shown as the coordinates) instead of an empty chip
+    name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] | None = None
+
+    @model_validator(mode="after")
+    def _blank_name(self):
+        if not self.name:
+            self.name = None
+        return self
 
 
 class RoutePlan(BaseModel):
@@ -111,7 +118,7 @@ class SettingsPatch(BaseModel):
 
 
 class Rename(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 
 
 class Nickname(BaseModel):
@@ -569,6 +576,8 @@ class App:
 
     # ---- routes ----
     async def start_route(self, r: RouteStart):
+        if self.held():  # Disconnect holds for routes too (also scheduled ones: they report schedule_failed)
+            raise DeviceError("held", "SpoofNow is disconnected. Click Connect first.")
         async with self.route_lock:  # stop + start as one step: overlapping starts would leave two players
             await self.stop_route()
             def trip():  # a fresh one each lap, so a looped route doesn't stop at the same lights every time
@@ -668,7 +677,8 @@ class App:
         except Exception as e:
             log.warning(f"schedule {s['id']} ({s['kind']}) failed: {type(e).__name__}: {e}")
             reason = e.message if isinstance(e, DeviceError) else "its saved details aren't valid any more"
-            self.error = {"code": "schedule_failed", "message": f"{s.get('label') or s['kind'].title()}: {reason}"}
+            name = s.get("label") or ("Scheduled location" if s["kind"] == "location" else "Scheduled route")
+            self.error = {"code": "schedule_failed", "message": f"{name} couldn't run: {reason}"}
             await self.broadcast()
 
     async def shutdown(self):
@@ -677,6 +687,8 @@ class App:
                 await asyncio.wait_for(self.restore(), 10)
         await self.stop_route()
         self.caffeinate_off()
+        with contextlib.suppress(OSError):  # the helper must not keep the Mac awake for a closed app
+            AWAKE_FILE.write_text("0")
         if self.phone:
             started = self.phone.started_tunneld
             await self.phone.close()
@@ -820,7 +832,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         if not remote_ok(host, given) and request.url.path != "/apple-touch-icon.png":  # iOS may fetch the icon keyless
             return PlainTextResponse("SpoofNow: open the phone link from Settings on your Mac (scan the QR code).", 403)
         response = await call_next(request)
-        if not is_local(host) and request.query_params.get("key"):  # remember the key so bookmarks work
+        if not is_local(host) and request.query_params.get("key") and remote_ok(host, given):  # remember a valid key so bookmarks work
             response.set_cookie("sn_key", given, max_age=365 * 86400, httponly=True, samesite="strict")
         return response
 
@@ -1067,6 +1079,8 @@ def create_app(store: Store | None = None) -> FastAPI:
 
         @api.get("/{path:path}")
         async def spa(path: str):
+            if path == "api" or path.startswith("api/"):
+                raise HTTPException(404)
             f = FRONTEND / path
             # resolve both: in the .app, Frameworks/frontend is a symlink to Resources/frontend
             return FileResponse(f if path and f.is_file() and FRONTEND.resolve() in f.resolve().parents else FRONTEND / "index.html")

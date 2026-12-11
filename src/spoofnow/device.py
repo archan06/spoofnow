@@ -7,6 +7,7 @@ iOS < 17: developer DDI mount -> com.apple.dt.simulatelocation (persists without
 
 import asyncio
 import contextlib
+import getpass
 import os
 import re
 import shlex
@@ -44,7 +45,7 @@ AWAKE_FILE = DATA_DIR / "keep_awake"  # "1" = the root helper keeps the Mac awak
 ADDRESSES_FILE = DATA_DIR / "phone_addresses.json"  # read by the root helper; written by the app (server.py)
 # Last argument of the helper's command line. Bump it whenever the helper changes: a running helper without the
 # current marker came from an older build (they never quit on their own), so the app replaces it.
-HELPER_VERSION = "helper-v5"  # v3: RemotePairing dialing (Tailscale); v4: dial addresses in parallel, every 5 s; v5: boot service mode
+HELPER_VERSION = "helper-v6"  # v3: RemotePairing dialing (Tailscale); v4: dial addresses in parallel, every 5 s; v5: boot service mode; v6: service runs only while the app is open
 TUNNELD_LOG = Path.home() / "Library/Logs/SpoofNow/tunneld.log"
 APP_PID_FILE = DATA_DIR / "app.pid"  # the open app's pid, for the boot service's supervisor
 # packaging/install.sh installs the helper as a launchd service: running from boot, so no password prompt.
@@ -83,7 +84,7 @@ _ERRORS = [
     ((x.DeveloperDiskImageNotFoundError,), "no_disk_image",
      "No developer image found for this iOS version. Check your internet connection and try again."),
     ((x.TunneldConnectionError,), "tunnel_down",
-     "The device tunnel isn't running. Connect again and enter your Mac password when asked."),
+     "The connection to your iPhone closed. Try again."),
     ((x.ConnectionFailedToUsbmuxdError,), "usbmuxd_down",
      "The Mac can't see USB devices right now. Reconnect the cable, or restart the Mac if that doesn't help."),
     ((x.ConnectionTerminatedError, x.ChannelClosedError, x.ConnectionFailedError, ConnectionError, OSError),
@@ -111,6 +112,15 @@ async def tunneld_running() -> bool:
         return False
 
 
+async def _wait_tunneld(seconds: float) -> bool:
+    deadline = asyncio.get_running_loop().time() + seconds
+    while not await tunneld_running():
+        if asyncio.get_running_loop().time() >= deadline:
+            return False
+        await asyncio.sleep(0.5)
+    return True
+
+
 def outdated_helpers() -> list[int]:
     """PIDs of running root helpers from an older build. A new app would otherwise reuse them and their missing
     features (Wi-Fi address dialing, quitting with the app, lid-closed wake) would silently not run."""
@@ -134,7 +144,7 @@ def start_tunneld(replace: list[int] = ()) -> None:
     exe = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "spoofnow"]
     # The helper daemonizes itself (new session, own log), so the command returns at once.
     ADDRESSES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    cmd = shlex.join(exe + ["tunneld", str(TUNNELD_LOG), str(ADDRESSES_FILE), str(os.getpid()), str(AWAKE_FILE),
+    cmd = shlex.join(["/usr/bin/env", f"SUDO_USER={getpass.getuser()}", *exe, "tunneld", str(TUNNELD_LOG), str(ADDRESSES_FILE), str(os.getpid()), str(AWAKE_FILE),
                             HELPER_VERSION])
     if replace:  # kill -9: the old helper ignores a plain kill; the pause lets it free tunneld's port
         cmd = f"kill -9 {' '.join(map(str, replace))}; sleep 1; {cmd}"
@@ -247,10 +257,17 @@ class Phone:
                     await AmfiService(self.lockdown).reveal_developer_mode_option_in_ui()
                 raise x.DeveloperModeIsNotEnabledError()
             if self.modern and self.rsd is None:
-                stale = await asyncio.to_thread(outdated_helpers)
-                if stale or not await tunneld_running():
-                    await asyncio.to_thread(start_tunneld, stale)
-                    self.started_tunneld = True
+                if await asyncio.to_thread(service_version):
+                    # launchd starts the helper when the app opens: wait for it, never ask for the password
+                    # (a second, prompted tunneld would fight the service for its port)
+                    if not await _wait_tunneld(20):
+                        raise DeviceError("helper_down", "SpoofNow's background helper isn't answering. Quit and "
+                                          "reopen SpoofNow. If it keeps happening, run packaging/install.sh again.")
+                else:
+                    stale = await asyncio.to_thread(outdated_helpers)
+                    if stale or not await tunneld_running():
+                        await asyncio.to_thread(start_tunneld, stale)
+                        self.started_tunneld = True
                 self.rsd = await _tunnel_rsd(self.info["udid"], tunnel_wait)
             # The instruments hub is only offered once a developer image is mounted. Skipping the mount then
             # matters: on iOS 27 the image mounter's "can mount?" query never answers while one is mounted.

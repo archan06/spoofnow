@@ -64,12 +64,16 @@ def test_remote_port_waits_for_a_quitting_app_then_falls_back(monkeypatch):
     assert m._remote_port(wait_s=5) == m.REMOTE_PORT
 
 
-def test_boot_service_stays_up_and_follows_the_app_through_its_pid_file(tmp_path):
-    import os
+def test_service_follows_the_app_and_puts_sleep_back(tmp_path):
+    """launchd starts the service while app.pid exists; it keeps the Mac awake on request, and when the app is gone
+    it turns sleep back on, removes the stale pid file (so launchd doesn't restart it) and exits."""
     from spoofnow.__main__ import _app_alive
     pid_file = tmp_path / "app.pid"
-    assert not _app_alive(f"@{pid_file}")                 # app never opened
-    pid_file.write_text(str(os.getpid()))
+    assert not _app_alive(f"@{pid_file}")                                # app never opened
+    pid_file.write_text("1")                                             # launchd: alive, but not SpoofNow
+    assert not _app_alive(f"@{pid_file}")
+    app = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(4)  # spoofnow app stand-in"])
+    pid_file.write_text(str(app.pid))
     assert _app_alive(f"@{pid_file}")
     awake, calls = tmp_path / "awake", tmp_path / "calls"
     awake.write_text("1")
@@ -82,13 +86,38 @@ from spoofnow.__main__ import _supervise
 _supervise("@{pid_file}", {str(awake)!r}, ({str(fake_pmset)!r},), service=True)
 time.sleep(30)
 """])
-    time.sleep(1)
-    assert calls.read_text().split("\n")[0] == "-a disablesleep 1"      # app open and asking
-    pid_file.unlink()                                                    # app quit
-    time.sleep(2.5)
-    assert helper.poll() is None                                         # the service keeps running
+    time.sleep(1.5)
+    assert calls.read_text().split("\n")[0] == "-a disablesleep 1"
+    app.wait()                                                           # app crashes / quits
+    helper.wait(timeout=6)
     assert calls.read_text().strip().split("\n")[-1] == "-a disablesleep 0"
-    pid_file.write_text(str(os.getpid()))                                # app opened again
-    time.sleep(2.5)
-    assert calls.read_text().strip().split("\n")[-1] == "-a disablesleep 1"
-    helper.kill()
+    assert not pid_file.exists()
+
+
+def test_a_fresh_helper_puts_sleep_back_when_no_app_runs(tmp_path):
+    """A helper killed while sleep was off leaves it off; the next one must turn it back on even if it never set it."""
+    calls = tmp_path / "calls"
+    fake_pmset = tmp_path / "pmset"
+    fake_pmset.write_text(f"#!/bin/sh\necho \"$@\" >> {calls}\n")
+    fake_pmset.chmod(0o755)
+    helper = subprocess.Popen([sys.executable, "-c", f"""
+import time
+from spoofnow.__main__ import _supervise
+_supervise("@{tmp_path / 'app.pid'}", None, ({str(fake_pmset)!r},), service=True)
+time.sleep(30)
+"""])
+    helper.wait(timeout=6)
+    assert calls.read_text().strip() == "-a disablesleep 0"
+
+
+def test_remote_port_skips_a_port_another_app_listens_on_locally(monkeypatch):
+    import socket
+    from spoofnow import __main__ as m
+    other = socket.socket()
+    other.bind(("127.0.0.1", 0))
+    other.listen()
+    monkeypatch.setattr(m, "REMOTE_PORT", other.getsockname()[1])
+    try:
+        assert m._remote_port(wait_s=0.6) != m.REMOTE_PORT
+    finally:
+        other.close()

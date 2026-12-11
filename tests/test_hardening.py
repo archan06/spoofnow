@@ -155,3 +155,39 @@ def test_l4_switching_the_remote_off_retires_its_key(tmp_path):
     with TestClient(server.create_app(store), base_url=BASE, client=("192.168.1.20", 5000)) as phone:
         assert phone.get(f"/api/state?key={key}").status_code == 403
         assert phone.get("/api/state?key=café").status_code == 403   # non-ASCII key: refused, not a 500
+
+
+# ---- second QA pass ----
+
+def test_routes_also_respect_disconnect(tmp_path):
+    with client(tmp_path) as c:
+        wait_for(c, lambda s: s["phase"] == "ready")
+        c.post("/api/device/disconnect")
+        r = c.post("/api/route/start", json=SHORT)
+        assert r.status_code == 409 and r.json()["code"] == "held"
+        assert c.get("/api/state").json()["route"] is None
+
+
+def test_a_wrong_key_isnt_saved_as_the_cookie(tmp_path):
+    store = Store(tmp_path / "t.db")
+    with client(tmp_path, store) as mac:
+        mac.patch("/api/settings", json={"remote_enabled": True})
+        mac.get("/api/remote")
+    with TestClient(server.create_app(store), base_url=BASE, client=("192.168.1.20", 5000)) as phone:
+        r = phone.get("/apple-touch-icon.png?key=wrong")
+        assert "sn_key" not in r.headers.get("set-cookie", "")
+
+
+def test_blank_names_and_unknown_api_paths(tmp_path):
+    with client(tmp_path) as c:
+        pid = c.post("/api/places", json={"lat": 1, "lon": 2, "name": "   "}).json()["id"]
+        assert next(p for p in c.get("/api/places").json() if p["id"] == pid)["name"] == "1.00000, 2.00000"
+        assert c.patch(f"/api/places/{pid}", json={"name": "   "}).status_code == 422
+        assert c.get("/api/nope").status_code == 404
+
+
+def test_quitting_tells_the_helper_to_stop_keeping_the_mac_awake(tmp_path):
+    awake = server.AWAKE_FILE  # conftest points it at tmp
+    with client(tmp_path) as c:
+        awake.write_text("1")
+    assert awake.read_text() == "0"

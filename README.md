@@ -18,7 +18,7 @@ For personal use. Windows support is planned but not built yet.
 
 ### Never type your password (recommended)
 
-Run `./packaging/build_app.sh`, then `./packaging/install.sh`. It puts SpoofNow in Applications and installs its helper as a background service that macOS starts at boot, so the app stops asking for your Mac password. The installer asks for it once, and again only when you install a new build. The helper is idle while SpoofNow is closed (it doesn't dial your phones, and normal lid-closed sleep applies).
+Run `./packaging/build_app.sh`, then `./packaging/install.sh`. It puts SpoofNow in Applications and installs its helper as a background service that macOS starts at boot, so the app stops asking for your Mac password. The installer asks for it once, and again only when you install a new build. The helper only runs while SpoofNow is open: macOS starts it when the app opens and it exits when the app quits, putting normal lid-closed sleep back.
 
 To remove it: `sudo launchctl bootout system/local.spoofnow.helper; sudo rm /Library/LaunchDaemons/local.spoofnow.helper.plist`.
 

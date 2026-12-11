@@ -42,6 +42,13 @@ def simulate(coords, speed_kmh: float, mode: str = "walk", road_kmh=None, lights
     coords). With road_kmh (one speed per segment, e.g. the speed limits) each road is driven at its own speed,
     drifting about ±7% around it; without, the whole trip cruises at exactly speed_kmh."""
     m = MODES.get(mode, MODES["walk"])
+    # across the 180th meridian, go the short way: unwrap the longitudes here, wrap each output point back
+    coords = [list(coords[0][:2])] + [list(c[:2]) for c in coords[1:]]
+    for i in range(1, len(coords)):
+        while coords[i][0] - coords[i - 1][0] > 180:
+            coords[i][0] -= 360
+        while coords[i][0] - coords[i - 1][0] < -180:
+            coords[i][0] += 360
     cum = [0.0]
     for a, b in zip(coords, coords[1:]):
         cum.append(cum[-1] + dist(a, b))
@@ -80,7 +87,7 @@ def simulate(coords, speed_kmh: float, mode: str = "walk", road_kmh=None, lights
             seg += 1
         a, b, d = coords[seg], coords[seg + 1], cum[seg + 1] - cum[seg]
         t = (s - cum[seg]) / d if d else 0.0
-        return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+        return [(a[0] + (b[0] - a[0]) * t + 180) % 360 - 180, a[1] + (b[1] - a[1]) * t]
 
     out = [[*point(0.0), 0.0]]
     s = v = wait = 0.0

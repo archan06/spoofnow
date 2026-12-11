@@ -51,3 +51,9 @@ def test_drift_stays_in_radius_and_wanders_smoothly():
             assert geo.dist(last, p) < 3  # small steps, not a fresh jump each second
         last = p
     assert not math.isclose(geo.dist([10, 50], p), 0)
+
+
+def test_a_route_across_the_180th_meridian_goes_the_short_way():
+    from spoofnow import geo
+    pts = geo.simulate([[179.9999, 0.0], [-179.9999, 0.0]], 5, rng=__import__("random").Random(1))
+    assert all(abs(p[0]) > 179.99 for p in pts)  # never swings round through the rest of the world

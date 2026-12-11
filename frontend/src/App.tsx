@@ -185,16 +185,23 @@ export default function App() {
     } catch (e) { showError(e) }
   }
 
+  // the backend plans at most 25 stops; Round trip adds the first one again at the end
+  const maxStops = loop ? 24 : 25
+  const addStop = (s: Spot) => {
+    if (stops.length >= maxStops) { toast.error(copy.route.tooMany(maxStops)); return }
+    setStops((st) => [...st, s])
+  }
+
   const choose = (s: Spot) => {
     setFocus({ center: [s.lon, s.lat], key: Date.now() })
-    if (tab === "route") setStops((st) => [...st, s])
+    if (tab === "route") addStop(s)
     else { setSelected(s); if (tab !== "location") setTab("location") }
   }
 
   const pick = (p: LngLat) => {
     if (live.route) return
     const s = { lon: p[0], lat: p[1], name: null }
-    if (tab === "route") setStops((st) => [...st, s])
+    if (tab === "route") addStop(s)
     else { setSelected(s); setTab("location") }
   }
 
